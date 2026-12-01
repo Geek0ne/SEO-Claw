@@ -95,6 +95,10 @@ class CrawlConfig:
         "/login", "/signin", "/register", "/signup", "/cart", "/checkout",
         "/logout", "/admin", "/wp-admin", "/wp-login", "/api/", "/feed",
         "/rss", "/tag/", "/author/", "/search", "/account", "/static/",
+        # Cloudflare 的邮箱保护/挑战页：每次请求都 404，且不是内容页。
+        # 不跳的话，一个博客就能白扔几十次请求（实测 ruanyifeng.com 60 页里
+        # 57 个页面都挂着这种链接），还会把「发现 URL 数」灌大、稀释覆盖率。
+        "/cdn-cgi/",
     )
 
 
@@ -644,6 +648,10 @@ class Crawler:
                 update={
                     "etag": resp.headers.get("etag") or prior.etag,
                     "last_modified": resp.headers.get("last-modified") or prior.last_modified,
+                    # 304 也可能带回新的 X-Robots-Tag（CDN 改了屏蔽策略但内容没变）。
+                    # 头里没有就沿用上一轮的结论，别把它抹成 None——
+                    # None 在规则层的含义是「没拿到这个头」，不是「头里没写 noindex」。
+                    "x_robots_tag": _x_robots_tag(resp) or prior.x_robots_tag,
                     "not_modified": True,
                     "elapsed_ms": int((time.monotonic() - start) * 1000),
                 }
@@ -670,6 +678,13 @@ class Crawler:
         )
         page.etag = resp.headers.get("etag")
         page.last_modified = resp.headers.get("last-modified")
+        # HTTP 层的两个事实，HTML 里一个字都看不到：
+        #   x_robots_tag —— 网关/CDN 上配的屏蔽，源码完全无痕；
+        #   redirect_chain —— follow_redirects=True 会把整条链吞掉，只剩 final_url，
+        #   而「跳了几跳」正是抓取预算损耗的直接证据。
+        page.x_robots_tag = _x_robots_tag(resp)
+        page.redirect_chain = _redirect_chain(resp)
+        page.redirect_status = _redirect_status(resp)
 
         # JS 渲染：只在「静态 HTML 看起来是 SPA 空壳」时才做，不是每页都渲染。
         # 实测依据：go.dev 静态 HTML 里几乎没有 <a>，不开渲染只抓到 1 个 URL。
@@ -693,6 +708,14 @@ class Crawler:
                     or rpage.word_count > page.word_count
                 ):
                     rpage.render_status = status
+                    # 渲染结果是重新解析出来的 Page，没走过 _fetch 的那几行赋值。
+                    # 不补这一步，开了 --render-js 的页面会凭空丢掉响应头与
+                    # 重定向链——「开了增强能力反而少了两类结论」，最难发现。
+                    rpage.etag = page.etag
+                    rpage.last_modified = page.last_modified
+                    rpage.x_robots_tag = page.x_robots_tag
+                    rpage.redirect_chain = page.redirect_chain
+                    rpage.redirect_status = page.redirect_status
                     return rpage
         return page
 
@@ -861,3 +884,38 @@ def _canonicalize(url: str) -> str:
     return urlunparse(
         (parsed.scheme, parsed.netloc, parsed.path.rstrip("/") or "/", "", "", "")
     )
+
+
+def _x_robots_tag(resp: httpx.Response) -> Optional[str]:
+    """把多个 ``X-Robots-Tag`` 头拼成一条，没发就返回 None。
+
+    ⚠️ 必须用 ``get_list`` 而不是 ``get``：规范允许多次出现该头
+    （``X-Robots-Tag: noindex`` 与 ``X-Robots-Tag: googlebot: noindex``
+    可以并存），``get`` 只返回第一条。只看第一条会漏掉针对具体爬虫的那条，
+    而「只屏蔽 googlebot」恰恰是最常见的配法。
+
+    返回 None 表示**服务器没发这个头**，与「发了但内容为空」不是一回事，
+    规则层据此决定要不要下结论。
+    """
+    values = [v for v in resp.headers.get_list("x-robots-tag") if v and v.strip()]
+    return ", ".join(values) if values else None
+
+
+def _redirect_status(resp: httpx.Response) -> list[int]:
+    """每一跳的状态码，与 ``redirect_chain[:-1]`` 对齐。
+
+    这是把「地址换了（301/308）」与「先登录再说（302/303/307）」区分开的
+    唯一依据。不记下来，规则层只能猜，而猜错的代价是让用户去改正常功能。
+    """
+    return [h.status_code for h in resp.history]
+
+
+def _redirect_chain(resp: httpx.Response) -> list[str]:
+    """重定向链，含起点与终点；没跳转返回空列表。
+
+    ``resp.history`` 里每个响应的 URL 就是「发出下一跳的那一跳」，
+    末尾补 ``resp.url`` 才是最终地址。长度 = 跳数 + 1。
+    """
+    if not resp.history:
+        return []
+    return [str(h.url) for h in resp.history] + [str(resp.url)]

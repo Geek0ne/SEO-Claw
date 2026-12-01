@@ -31,6 +31,14 @@ class RuleContext:
     title_index: dict[str, list[str]] = field(default_factory=dict)
     meta_index: dict[str, list[str]] = field(default_factory=dict)
     inbound_links: dict[str, int] = field(default_factory=dict)
+    # 归一化 URL → 实际抓到的 Page。
+    #
+    # 为什么要有它：坏链、内链指向重定向、sitemap 里躺着的 404 这几类结论，
+    # 都需要「拿链接目标去查它实际返回了什么」。没有这张索引，每条规则只能
+    # 自己遍历 all_pages 建表，一次扫描几十条规则就是几十次 O(n²)。
+    # key 同时包含 url 与 final_url：链接写的是旧地址、服务器跳到新地址时，
+    # 两个 key 都能查到同一个 Page（这正是判断「内链指向重定向」的依据）。
+    pages_by_url: dict[str, Page] = field(default_factory=dict)
     # 爬虫阶段探测到的站点级事实（sitemap 是否存在、有多少 URL、robots 状态等）
     # 站点级规则靠它判断「该有的东西没有」，不自己发网络请求。
     site_facts: dict[str, Any] = field(default_factory=dict)
@@ -79,6 +87,14 @@ class Rule(ABC):
     # 跳过就等于让昨天的 robots.txt 结论替今天的文件背书。
     # 加新规则时读 site_facts 就必须置 True，否则增量模式会静默给过期结论。
     uses_site_facts: bool = False
+    # 本规则是否必须对「304 未修改」的页面也执行。
+    #
+    # 304 只证明**正文**没变，不证明**响应头**没变——CDN 上一行
+    # ``X-Robots-Tag: noindex`` 就能在正文一字不改的情况下让整站掉出索引。
+    # 增量模式下，这类按响应头判定的规则若被当成「页面没变」跳过，
+    # 给出的就是一份「昨天没问题、今天也没问题」的假结论。
+    # 判据不是「读不读 site_facts」，而是「事实会不会在正文不变时变化」。
+    runs_on_not_modified: bool = False
 
     @abstractmethod
     def check(self, page: Page, ctx: RuleContext) -> Iterable[Issue]:
@@ -196,9 +212,27 @@ def build_context(
 ) -> RuleContext:
     from collections import defaultdict
 
+    from ..util import normalize_url
+
     title_index: dict[str, list[str]] = defaultdict(list)
     meta_index: dict[str, list[str]] = defaultdict(list)
     inbound: dict[str, int] = defaultdict(int)
+    by_url: dict[str, Page] = {}
+
+    for p in pages:
+        # 先把 URL 索引建全——它服务的是「目标到底返回了什么」，
+        # 404/500 页正是要查的对象，不能像下面那样只收 200 页。
+        #
+        # 同一地址被抓到两次（不同写法、或重试后成功）时**优先留 200 的那次**：
+        # 留着一个 429/500 的旧结果，会让「这条内链是否指向重定向」判不出来，
+        # 也会让证据里出现一个与最终事实相反的状态码。
+        for candidate in (p.url, p.final_url):
+            if not candidate:
+                continue
+            key = normalize_url(candidate)
+            current = by_url.get(key)
+            if current is None or (current.status_code != 200 and p.status_code == 200):
+                by_url[key] = p
 
     for p in pages:
         if p.status_code != 200 or not p.is_html:
@@ -219,6 +253,7 @@ def build_context(
         title_index={k: v for k, v in title_index.items() if len(v) > 1},
         meta_index={k: v for k, v in meta_index.items() if len(v) > 1},
         inbound_links=dict(inbound),
+        pages_by_url=by_url,
         site_facts=site_facts,
         crawled=len(pages),
         discovered=int(site_facts.get("discovered_count") or len(pages) or 1),
@@ -255,7 +290,11 @@ def run_audit(
         for page in pages:
             if not page.is_html or page.error:
                 continue
-            if page.url in skip_urls and not rule.uses_site_facts:
+            if (
+                page.url in skip_urls
+                and not rule.uses_site_facts
+                and not rule.runs_on_not_modified
+            ):
                 continue
             try:
                 issues.extend(rule.check(page, ctx))

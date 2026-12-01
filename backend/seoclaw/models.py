@@ -125,6 +125,28 @@ class Page(BaseModel):
     viewport: Optional[str] = None
     lang: Optional[str] = None
 
+    # --- HTTP 层信号（HTML 里看不到，只能从响应头拿） ---
+    # ``X-Robots-Tag`` 与 <meta name="robots"> 语义等价，但它**不在 HTML 里**。
+    # 只看 HTML 的审计工具会完全漏掉这种爬虫屏蔽：站长在 nginx / CDN /
+    # 网关控制台上加一行「X-Robots-Tag: noindex」，页面源码里一个字都看不出，
+    # 搜索里却整批消失——这是「站点明明有内容、就是不收录」最经典的原因之一，
+    # 也是最难自查的原因之一。字段留 None 表示「没拿到这个头」，
+    # 不是「头里写了空值」，规则层不能把 None 当「检查过且没问题」。
+    x_robots_tag: Optional[str] = None
+    # 重定向链：从**最初请求的 URL** 一直到**最终 URL**，含两端。
+    # 没有重定向时为空列表（空列表 = 一跳都没跳，是确定的事实）。
+    # 例：["http://a.com/x", "https://a.com/x", "https://www.a.com/x"]
+    # 为什么值得单独存：``final_url`` 只告诉你「最后落在哪」，告诉不了
+    # 「中间跳了几次」。两跳以上是实打实的抓取预算与权重损耗，
+    # 而 follow_redirects=True 会把这条链整个吞掉。
+    redirect_chain: list[str] = Field(default_factory=list)
+    # 每一跳的状态码，与 redirect_chain[:-1] 一一对应（最后一跳的 200/404 在
+    # status_code 里）。**临时跳转（302/303/307）与永久跳转（301/308）必须分开**：
+    # 实测 solidot.org 的「回复」链接对未登录访问者 302 到 /login——那是会话网关，
+    # 不是「地址换了」。把 302 也当成「内链指向旧地址」，一个新闻站能刷出 23 条
+    # 假问题，用户照着改只会把正常功能改坏。
+    redirect_status: list[int] = Field(default_factory=list)
+
     # --- 多语言 / 社交分享 ---
     # 这两组字段当初是为了解开两个规则包的死结才加的：没有它们，
     # hreflang 与 og:* 类规则只能靠猜——要么永不触发，要么乱触发。
