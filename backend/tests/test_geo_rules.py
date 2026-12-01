@@ -72,14 +72,20 @@ def _codes(issues) -> set[str]:
 def test_geo_not_loaded_by_default():
     """⚠️ GEO 绝不能混进默认扫描。
 
-    base 的 39 条刚在 107 个真实站点上验到 97.0% 严格准确率。
-    GEO 这类「AI 搜索友好度」结论的证据强度远不如它，
+    默认规则集（base + google + baidu + cnh_eco）在 100+ 个真实站点上做过
+    回源核对，GEO 这类「AI 搜索友好度」结论的证据强度远不如它，
     混进去会让好规则一起被拖下水。
     """
     reg = default_registry()
     all_codes = {r.code for r in reg._page_rules + reg._site_rules}
     assert all_codes & GEO_CODES == set(), f"默认注册表混入了 GEO：{all_codes & GEO_CODES}"
-    assert len(all_codes) == 39, "基线规则数变了，说明有人动了 base 包"
+    # 规则数是**兜底警报**，不是产品指标：它只用来接住「规则被静默地删掉/
+    # 重复注册」这类事故。有意新增规则时同步改这里，并在提交信息里写明新增了
+    # 哪几条——README 里的 43/50 那类数字另由 docs 一致性用例钉住。
+    assert len(all_codes) == 46, (
+        f"默认规则数变了（{len(all_codes)} != 46）。"
+        "有意增删规则请同步更新本用例与 README；非有意则说明注册表出了问题"
+    )
 
 
 def test_geo_loads_only_when_explicitly_requested():

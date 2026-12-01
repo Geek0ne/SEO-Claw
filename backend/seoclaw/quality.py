@@ -250,7 +250,7 @@ class SelfTestCase:
     markets: tuple[str, ...] = ("base",)
     site_facts: Optional[dict[str, Any]] = None
     #: 需要多页才能判定的规则（如 title.duplicate）在这里给同批页面
-    extra_pages: tuple[tuple[str, str], ...] = ()
+    extra_pages: tuple[Any, ...] = ()
     #: 页面在站点里的点击层级。``depth.excessive`` 这类按层级判定的规则
     #: 靠它触发——不传就是 0，规则永远沉默，用例就成了一句空断言。
     depth: int = 0
@@ -262,6 +262,11 @@ class SelfTestCase:
     #: ``final_url`` 是 https 时才去查页面里有没有 http 子资源。
     #: 真实抓取里重定向很常见，这个字段不设就等于把「最终地址」留空。
     final_url: Optional[str] = None
+    #: 本页的响应头 ``X-Robots-Tag``。这条指令**不在 HTML 里**，
+    #: ``_html()`` 造不出来，只能单独给。
+    x_robots_tag: Optional[str] = None
+    #: 本页的重定向链（含起点与终点），``redirect.chain`` 靠它判跳数。
+    redirect_chain: tuple[str, ...] = ()
 
 
 #: 自检语料。**每条规则至少一条 fires 用例**，且尽可能配一条 silent 用例。
@@ -867,6 +872,128 @@ SELFTEST_CASES: tuple[SelfTestCase, ...] = (
         html=_html(),
         markets=("cnh_eco",),
     ),
+    # ── 链接健康度与收录控制（2026-12 新增） ──────────────────
+    #
+    # 这几条的事实都在 HTTP 层（状态码 / 响应头 / 重定向链），HTML 里没有。
+    # 所以语料必须显式给出这些字段，否则用例只是在测「默认值下不报」，
+    # 那种断言永远成立，等于没测。
+    SelfTestCase(
+        code="link.internal_broken",
+        expect="fires",
+        note="首页链到 404 应报死链，且能指出是谁在链它",
+        html=_html(links=[("/gone", "点这里")]),
+        extra_pages=({"url": "https://demo.test/gone", "status": 404},),
+    ),
+    SelfTestCase(
+        code="link.internal_broken",
+        expect="silent",
+        note="内链目标都正常时不报",
+        html=_html(links=[("/alive", "点这里")]),
+        extra_pages=({"url": "https://demo.test/alive"},),
+    ),
+    SelfTestCase(
+        code="link.internal_broken",
+        expect="fires",
+        note="被 WAF 拦的 403 仍会报，但降为 INFO（严重级由单元测试锁定）",
+        html=_html(links=[("/blocked", "点这里")]),
+        extra_pages=({"url": "https://demo.test/blocked", "status": 403},),
+    ),
+    SelfTestCase(
+        code="link.internal_server_error",
+        expect="fires",
+        note="内链目标 500 应报，并标注可能是临时故障",
+        html=_html(links=[("/boom", "点这里")]),
+        extra_pages=({"url": "https://demo.test/boom", "status": 500},),
+    ),
+    SelfTestCase(
+        code="link.internal_server_error",
+        expect="silent",
+        note="内链目标都正常时不报 5xx",
+        html=_html(links=[("/alive", "点这里")]),
+        extra_pages=({"url": "https://demo.test/alive"},),
+    ),
+    SelfTestCase(
+        code="link.redirecting",
+        expect="fires",
+        note="内链写旧地址（目标 301 到新地址）应在源页面报",
+        html=_html(links=[("/old", "点这里")]),
+        extra_pages=(
+            {
+                "url": "https://demo.test/old",
+                "final_url": "https://demo.test/new",
+                "redirect_chain": ("https://demo.test/old", "https://demo.test/new"),
+            },
+        ),
+    ),
+    SelfTestCase(
+        code="link.redirecting",
+        expect="silent",
+        note="内链直接指向终点时不报",
+        html=_html(links=[("/new", "点这里")]),
+        extra_pages=({"url": "https://demo.test/new"},),
+    ),
+    SelfTestCase(
+        code="redirect.chain",
+        expect="fires",
+        note="两跳以上才报（一跳是 http→https 这类常规配置）",
+        html=_html(),
+        redirect_chain=(
+            "http://demo.test/a",
+            "https://demo.test/a",
+            "https://www.demo.test/a",
+        ),
+    ),
+    SelfTestCase(
+        code="redirect.chain",
+        expect="silent",
+        note="一跳（http→https）是常规配置，不报",
+        html=_html(),
+        redirect_chain=("http://demo.test/a", "https://demo.test/a"),
+    ),
+    SelfTestCase(
+        code="noindex.header",
+        expect="fires",
+        note="响应头 noindex 必须报——这条在 HTML 里完全看不到",
+        html=_html(),
+        x_robots_tag="noindex, nofollow",
+    ),
+    SelfTestCase(
+        code="noindex.header",
+        expect="silent",
+        note="只屏蔽无关爬虫时不报「被屏蔽收录」",
+        html=_html(),
+        x_robots_tag="ahrefsbot: noindex",
+    ),
+    SelfTestCase(
+        code="sitemap.broken_url",
+        expect="fires",
+        note="sitemap 提交了 404 地址应报",
+        html=_html(),
+        site_facts={"sitemap_member_urls": ["demo.test/gone"]},
+        extra_pages=({"url": "https://demo.test/gone", "status": 404},),
+    ),
+    SelfTestCase(
+        code="sitemap.broken_url",
+        expect="silent",
+        note="sitemap 成员都能正常打开时不报",
+        html=_html(),
+        site_facts={"sitemap_member_urls": ["demo.test/"]},
+    ),
+    SelfTestCase(
+        code="sitemap.noindex_url",
+        expect="fires",
+        note="sitemap 与 noindex 冲突应报",
+        html=_html(),
+        site_facts={"sitemap_member_urls": ["demo.test/draft"]},
+        extra_pages=({"url": "https://demo.test/draft", "html": _html(robots="noindex")},),
+    ),
+    SelfTestCase(
+        code="sitemap.noindex_url",
+        expect="silent",
+        note="sitemap 成员可索引时不报",
+        html=_html(),
+        site_facts={"sitemap_member_urls": ["demo.test/"]},
+    ),
     # ── 需要数据量门槛的规则 ──────────────────────────────────
     SelfTestCase(
         code="orphan.page",
@@ -878,20 +1005,48 @@ SELFTEST_CASES: tuple[SelfTestCase, ...] = (
 
 
 def _run_case(case: SelfTestCase) -> dict[str, Any]:
-    """跑一条用例，返回结构化结果。"""
+    """跑一条用例，返回结构化结果。
+
+    ``extra_pages`` 支持两种写法：
+      - ``(url, html)``：最简形式，状态码默认 200；
+      - ``{"url":..., "html":..., "status":404, ...}``：需要状态码 / 响应头 /
+        重定向链的规则用这种——那几类事实在 HTML 里造不出来。
+    """
     from .audit.engine import run_audit
 
-    pages: list[Page] = [
-        extract_page(
-            case.url,
-            case.html,
-            status_code=case.status_code,
-            final_url=case.final_url,
-            depth=case.depth,
-        )
-    ]
-    for url, html in case.extra_pages:
-        pages.append(extract_page(url, html, depth=case.depth))
+    home = extract_page(
+        case.url,
+        case.html,
+        status_code=case.status_code,
+        final_url=case.final_url,
+        depth=case.depth,
+    )
+    home.x_robots_tag = case.x_robots_tag
+    home.redirect_chain = list(case.redirect_chain)
+    home.redirect_status = [301] * max(len(case.redirect_chain) - 1, 0)
+    pages: list[Page] = [home]
+
+    for spec in case.extra_pages:
+        if isinstance(spec, dict):
+            url = str(spec["url"])
+            html = str(spec.get("html") or _html())
+            page = extract_page(
+                url,
+                html,
+                status_code=int(spec.get("status", 200)),
+                final_url=spec.get("final_url") or url,
+                depth=case.depth,
+            )
+            page.x_robots_tag = spec.get("x_robots_tag")
+            page.redirect_chain = list(spec.get("redirect_chain") or ())
+            page.redirect_status = list(
+                spec.get("redirect_status")
+                or [301] * max(len(page.redirect_chain) - 1, 0)
+            )
+        else:
+            url, html = spec  # type: ignore[misc]
+            page = extract_page(url, html, depth=case.depth)
+        pages.append(page)
 
     domain = "demo.test"
     markets = [Market(m) for m in case.markets if m in {mm.value for mm in Market}]

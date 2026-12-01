@@ -38,6 +38,11 @@ _CODE_DIMENSION: dict[str, str] = {
     "noindex": "crawlability",
     "canonical": "crawlability",
     "soft404": "crawlability",
+    # 重定向链与 sitemap 卫生都归「可抓取与收录」：它们影响的是爬虫
+    # 能不能高效拿到内容，不是页面写得好不好。此前 sitemap.* 没有映射，
+    # 落到默认的 content，于是「站点没有 sitemap」被算进了内容分。
+    "redirect.": "crawlability",
+    "sitemap.": "crawlability",
     "title.missing": "crawlability",
     "title.too": "content",
     "title.duplicate": "content",

@@ -153,7 +153,7 @@ def _crawl_and_audit(
         # （CLI 是就地取材的，两处口径分叉了很久）。
         from ..cli import _collect_site_facts
 
-        site_facts = _collect_site_facts(crawler)
+        site_facts = _collect_site_facts(crawler, pages)
         # ⚠️ 与 CLI 同口径（见 cli.cmd_scan 的同名逻辑）：hit_page_limit
         # 看的是「frontier 还有没有剩」，不是「本趗有没有打满上限」——
         # 分批跑站每趗都以打满收尾，旧口径会让站点级规则永远沉默。

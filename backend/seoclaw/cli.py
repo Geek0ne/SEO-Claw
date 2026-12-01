@@ -203,7 +203,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
                   file=sys.stderr)
         pages = crawler.crawl(args.url, on_page=progress)
         discovered = getattr(crawler, "discovered_count", len(pages))
-        site_facts = _collect_site_facts(crawler)
+        site_facts = _collect_site_facts(crawler, pages)
 
     rot = getattr(crawler, "proxy_rotations", 0)
     if proxies:
@@ -427,10 +427,16 @@ def _write(out_path: Path, content: str) -> None:
     out_path.write_text(content, encoding="utf-8")
 
 
-def _collect_site_facts(crawler: Crawler) -> dict:
+def _collect_site_facts(crawler: Crawler, pages: list | None = None) -> dict:
     """收集站点级事实，传给 SITE 级规则（robots/sitemap 类检查）。
 
     这里只汇总爬虫已经拿到的探测结果，不额外发请求。
+
+    ``pages`` 用于把 sitemap 清单与「实际抓到哪些页」取交集。为什么不在
+    site_facts 里放完整清单：它会跟着任务摘要一起落库（Web 端每次扫描都会
+    写一份），一个五万条的 sitemap 就是几 MB 的 JSON，而规则真正需要的
+    只有一个是非题——「这个出问题的地址，是不是我们自己提交的」。
+    交集的大小天然被 ``--max-pages`` 卡住，不会失控。
     """
     facts: dict = {}
 
@@ -477,6 +483,17 @@ def _collect_site_facts(crawler: Crawler) -> dict:
         # 这个键此前**从来没被填过**，所以 tried_paths 恒为 []，
         # 看起来像「没试就判没有」。
         facts["sitemap_tried"] = sm.tried
+        # 「本次实际抓到的 sitemap 成员」——不是完整清单，见上面的 docstring。
+        # 没有 pages（老调用方）时不给这个键，规则会保持沉默：
+        # 「没核对过」与「核对过且清白」必须能分开。
+        if sm.found and pages:
+            from .util import normalize_url as _nu
+
+            members = {_nu(u) for u in sm.urls}
+            checked = {
+                _nu(p.url) for p in pages if getattr(p, "url", None) and _nu(p.url) in members
+            }
+            facts["sitemap_member_urls"] = sorted(checked)
 
     return facts
 

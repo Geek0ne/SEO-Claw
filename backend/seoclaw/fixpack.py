@@ -237,6 +237,10 @@ _RECIPE_CODES = {
     "og.basic_missing": "open_graph",
     "noindex.present": "noindex_review",
     "robots.blocks_own_site": "robots_txt",
+    # 2026-12 新增：这两条的处理动作在服务端配置里，页面里改不到，
+    # 所以只能给配方 + 判定口径，不能自动生成「改后值」。
+    "noindex.header": "noindex_header",
+    "link.internal_broken": "broken_links",
 }
 
 _VIEWPORT = "width=device-width, initial-scale=1"
@@ -396,6 +400,28 @@ def _recipe(code: str, field: str, domain: str, pages: list[Page]) -> tuple[str,
             '<meta name="robots" content="index, follow">',
             "先确认这个页面**是不是有意屏蔽收录**（结账页、内部搜索页屏蔽是正确配置，不要改）。"
             "确认是误配再把 noindex 摘掉；确属有意则在工单里标「已知晓」。",
+        )
+    if field == "noindex_header":
+        return (
+            "# 先定位是哪一层加的（CDN / nginx / 应用网关）\n"
+            "curl -sI https://" + domain + "/ | grep -i x-robots-tag\n"
+            "# 找到后删除该 add_header，或收窄到只屏蔽不需要收录的路径",
+            "这条屏蔽**不在页面代码里**，改模板/改 CMS 都不会生效。"
+            "按顺序查：CDN 的响应头改写规则 → nginx 的 add_header X-Robots-Tag → "
+            "应用/网关中间件。改完用 curl -I 复验响应头里已经没有 noindex，"
+            "再去搜索后台「网址检查」抓一次实时测试。",
+        )
+    if field == "broken_links":
+        return (
+            "# nginx：一条旧地址 → 新地址的永久跳转\n"
+            "location = /old-path { return 301 /new-path; }\n"
+            "# 批量迁移用 map，不要把几百条 location 写死\n"
+            "map $uri $migrated {\n"
+            "    ~^/old-section/(.*)$  /new-section/$1;\n"
+            "}",
+            "先分类再动手：① 页面还在、只是换了地址 → 配 301 并把内链改成新地址；"
+            "② 内容已下架 → 把链接换成相关页或直接删掉；③ 整批迁移 → 服务器层用规则批量 301。"
+            "别用 302：临时跳转不会把权重传过去。改完复扫，确认为 0。",
         )
     return "", "见规则详情。"
 
