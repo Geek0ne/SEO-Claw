@@ -5,8 +5,8 @@
 **基于正面证据的站点 SEO 审计工具 —— 宁可漏报，不报假问题**
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/tests-758%20✓-2EA44F?logo=pytest&logoColor=white)](#-开发与测试)
-[![Coverage](https://img.shields.io/badge/coverage-80.0%25-2EA44F)](#-开发与测试)
+[![Tests](https://img.shields.io/badge/tests-796%20✓-2EA44F?logo=pytest&logoColor=white)](#-开发与测试)
+[![Coverage](https://img.shields.io/badge/coverage-81.4%25-2EA44F)](#-开发与测试)
 [![License](https://img.shields.io/badge/license-MIT-FF9900)](#-license)
 [![Code style](https://img.shields.io/badge/style-audit%20grade-black)](./DESIGN.md)
 
@@ -60,7 +60,7 @@
 
 | | 能力 |
 |---|---|
-| 🧭 | **规则引擎** —— 43 条检查项按市场分包（base / google / baidu / cnh_eco / geo），页面级与站点级分层，实验包与已验证规则物理隔离 |
+| 🧭 | **规则引擎** —— 50 条检查项按市场分包（base / google / baidu / cnh_eco / geo），页面级与站点级分层，实验包与已验证规则物理隔离 |
 | 🕷️ | **礼貌爬虫** —— BFS 抓取、限速、自适应降速、熔断、代理轮换、断点续传、ETag/304 增量扫描 |
 | 🧾 | **多格式报告** —— 终端 / Markdown / JSON / 单文件 HTML（无外链、可离线打开、可直接交付客户） |
 | 🩹 | **整改工单（处方包）** —— 把问题变成「改前 → 改后」的可落地修复动作，md / json / csv / diff 四格式；可信度分三档（可照抄 / 机器起草待润色 / 只给配方），判不了的转人工不硬凑 |
@@ -193,11 +193,11 @@ CSV / JSON 都认（不给 `--format` 时按扩展名和内容自动判断），
 <a id="-规则覆盖"></a>
 ## 📏 规则覆盖
 
-**规则库共 43 条**，按市场分包、按需组合：
+**规则库共 50 条**，按市场分包、按需组合：
 
 | 包 | 市场 | 条数（页面级 / 站点级） | 启用方式 |
 |---|---|---|---|
-| 🟢 `base` | 通用 | **22**（15 / 7） | 默认加载 |
+| 🟢 `base` | 通用 | **29**（18 / 11） | 默认加载 |
 | 🔵 `google` | Google | **11**（10 / 1） | `--market google` |
 | 🟠 `baidu` | 百度 | **5**（3 / 2） | `--market baidu` |
 | 💬 `cnh_eco` | 微信搜一搜 | **1**（0 / 1） | `--market cnh_eco` |
@@ -206,13 +206,13 @@ CSV / JSON 都认（不给 `--format` 时按扩展名和内容自动判断），
 `--market` 采用叠加语义（始终包含 `base`）：
 
 ```bash
-seoclaw scan example.com                     # 22 条（base）
-seoclaw scan example.com --market google     # 33 条（base + google）
-seoclaw scan example.com --market baidu      # 27 条（base + baidu）
-seoclaw scan example.com --market baidu --market google   # 38 条
+seoclaw scan example.com                     # 29 条（base）
+seoclaw scan example.com --market google     # 40 条（base + google）
+seoclaw scan example.com --market baidu      # 34 条（base + baidu）
+seoclaw scan example.com --market baidu --market google   # 45 条
 ```
 
-**覆盖范围**：title / meta description / H1 / canonical / noindex / 图片 alt / 内链锚文本 / 点击深度 / 孤岛页 / 混合内容 / 结构化数据 / 软 404 / sitemap / robots.txt / hreflang / viewport / Open Graph / ICP 备案 / 微信搜一搜可索引性等。
+**覆盖范围**：title / meta description / H1 / canonical / noindex（meta 与**响应头**）/ 图片 alt / 内链锚文本 / **内链死链与 5xx** / **重定向链** / 点击深度 / 孤岛页 / 混合内容 / 结构化数据 / 软 404 / **sitemap 与真实状态是否一致** / robots.txt / hreflang / viewport / Open Graph / ICP 备案 / 微信搜一搜可索引性等。
 
 ### 🤫 有意为之的「沉默」
 
@@ -312,7 +312,7 @@ backend/seoclaw/
 └── 🧰 mcp_server.py    MCP Server（3 个只读工具）
 ```
 
-**约 19,200 行实现代码 · 约 12,100 行测试代码 · 758 个测试（实跑全绿；行数按 `backend/seoclaw` 与 `backend/tests` 下的 `.py` 统计）。**
+**约 20,200 行实现代码 · 约 12,700 行测试代码 · 796 个测试（实跑全绿；行数按 `backend/seoclaw` 与 `backend/tests` 下的 `.py` 统计）。**
 
 ### 🗄️ 数据库
 
@@ -336,13 +336,13 @@ pip install -e ".[api,dev]"
 pytest backend/tests -q
 ```
 
-- ✅ **758 个测试**：本机全绿；未安装可选依赖 `mcp` 时
+- ✅ **796 个测试**：本机全绿；未安装可选依赖 `mcp` 时
   `test_mcp_server.py` 整模块跳过（pytest 计 1 条 skip，内含 3 条用例）
-- 📊 覆盖率 80.0%（本机 `pytest --cov` 实测，CI 门禁 78%，余量 2.0 个点）。同一份
-  代码连跑会在 79.99%–80.03% 之间微漂，漂的是 `db/session.py` 里的 `create_all`
+- 📊 覆盖率 81.4%（本机 `pytest --cov` 两次实测 81.42% / 81.47%，CI 门禁 78%，余量 3.4 个点）。
+  同一份代码连跑会在小数点后一位内微漂，漂的是 `db/session.py` 里的 `create_all`
   那一行：测试用例共用一个引擎单例与同一个 sqlite 文件，个别跑法下它会以
   `database is locked` 失败并被吞进日志（用例仍全绿，但那条语句没被执行到）。
-  **别再追着这 0.04 个点改文档**，根因与修法记在 PLAN 技术债。缺口
+  **别再追着这零点几个点改文档**，根因与修法记在 PLAN 技术债。缺口
   正在收：`cli.py` 从 28% 提到 41%（`rank-import` / `rules` / argparse 派发已补
   命令级用例），`api/routes.py` 仍是 37% 的薄接线——规则层、DB 层、解析层都有
   用例，**接线层靠人肉冒烟的时代该结束了**。补法照 `test_cli_persist.py` 里的

@@ -5,8 +5,8 @@
 **Evidence-based site SEO audit — it would rather miss a finding than invent one**
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/tests-758%20✓-2EA44F?logo=pytest&logoColor=white)](#-development--testing)
-[![Coverage](https://img.shields.io/badge/coverage-80.0%25-2EA44F)](#-development--testing)
+[![Tests](https://img.shields.io/badge/tests-796%20✓-2EA44F?logo=pytest&logoColor=white)](#-development--testing)
+[![Coverage](https://img.shields.io/badge/coverage-81.4%25-2EA44F)](#-development--testing)
 [![License](https://img.shields.io/badge/license-MIT-FF9900)](#-license)
 [![Code style](https://img.shields.io/badge/style-audit%20grade-black)](./DESIGN.md)
 
@@ -64,7 +64,7 @@ traceable evidence — otherwise it is not reported.**
 
 | | Capability |
 |---|---|
-| 🧭 | **Rule engine** — 43 checks packaged per market (base / google / baidu / cnh_eco / geo), page-level and site-level tiers, experimental pack physically isolated from verified rules |
+| 🧭 | **Rule engine** — 50 checks packaged per market (base / google / baidu / cnh_eco / geo), page-level and site-level tiers, experimental pack physically isolated from verified rules |
 | 🕷️ | **Polite crawler** — BFS, rate limiting, adaptive backoff, circuit breaker, proxy rotation, resumable crawls, ETag/304 incremental scans |
 | 🧾 | **Multi-format reports** — terminal / Markdown / JSON / single-file HTML (no external assets, offline-ready, client-deliverable) |
 | 🩹 | **Fix packs** — turns findings into "before → after" actions in md / json / csv / diff; three confidence tiers, ambiguous cases go to a human instead of being faked |
@@ -210,11 +210,11 @@ updates instead of duplicating. REST equivalents:
 <a id="-rule-coverage"></a>
 ## 📏 Rule coverage
 
-**43 rules in total**, packaged per market and combined on demand:
+**50 rules in total**, packaged per market and combined on demand:
 
 | Pack | Market | Rules (page / site) | Enabled via |
 |---|---|---|---|
-| 🟢 `base` | Universal | **22** (15 / 7) | loaded by default |
+| 🟢 `base` | Universal | **29** (18 / 11) | loaded by default |
 | 🔵 `google` | Google | **11** (10 / 1) | `--market google` |
 | 🟠 `baidu` | Baidu | **5** (3 / 2) | `--market baidu` |
 | 💬 `cnh_eco` | WeChat Search | **1** (0 / 1) | `--market cnh_eco` |
@@ -223,16 +223,18 @@ updates instead of duplicating. REST equivalents:
 `--market` is additive (`base` is always included):
 
 ```bash
-seoclaw scan example.com                     # 22 rules (base)
-seoclaw scan example.com --market google     # 33 (base + google)
-seoclaw scan example.com --market baidu      # 27 (base + baidu)
-seoclaw scan example.com --market baidu --market google   # 38
+seoclaw scan example.com                     # 29 rules (base)
+seoclaw scan example.com --market google     # 40 (base + google)
+seoclaw scan example.com --market baidu      # 34 (base + baidu)
+seoclaw scan example.com --market baidu --market google   # 45
 ```
 
-**Coverage**: title / meta description / H1 / canonical / noindex / image alt /
-internal anchor text / click depth / orphan pages / mixed content / structured
-data / soft 404 / sitemap / robots.txt / hreflang / viewport / Open Graph /
-ICP filing / WeChat Search indexability, and more.
+**Coverage**: title / meta description / H1 / canonical / noindex (meta **and**
+`X-Robots-Tag` response header) / image alt / internal anchor text / **broken
+internal links and 5xx targets** / **redirect chains** / click depth / orphan
+pages / mixed content / structured data / soft 404 / **sitemap vs. real HTTP
+status consistency** / robots.txt / hreflang / viewport / Open Graph / ICP
+filing / WeChat Search indexability, and more.
 
 ### 🤫 Intentional silence
 
@@ -348,7 +350,7 @@ backend/seoclaw/
 └── 🧰 mcp_server.py    MCP server (3 read-only tools)
 ```
 
-**~19,200 lines of implementation · ~12,100 lines of tests · 758 tests (all
+**~20,200 lines of implementation · ~12,700 lines of tests · 796 tests (all
 green in practice; line counts cover `.py` under `backend/seoclaw` and `backend/tests`).**
 
 ### 🗄️ Database
@@ -375,11 +377,11 @@ pip install -e ".[api,dev]"
 pytest backend/tests -q
 ```
 
-- ✅ **758 tests** # 758 tests, all green locally; 1 module-level skip
+- ✅ **796 tests** # 796 tests, all green locally; 1 module-level skip
   (`test_mcp_server.py`, 3 cases) when the optional `mcp` extra is not installed
-- 📊 Coverage 80.0% (measured locally with `pytest --cov`; CI gate 78%, 2.0
-  points of headroom). Repeated runs drift between 79.99%–80.03% — the drift is
-  one `create_all` line in `db/session.py` sharing a sqlite file across tests;
+- 📊 Coverage 81.4% (two local `pytest --cov` runs: 81.42% / 81.47%; CI gate
+  78%, 3.4 points of headroom). Repeated runs drift within a tenth of a point —
+  the drift is one `create_all` line in `db/session.py` sharing a sqlite file across tests;
   the root cause and fix are filed as tech debt in PLAN. The gap is closing:
   `cli.py` went from 28% to 41% (command-level cases for `rank-import` / `rules`
   / argparse dispatch), while `api/routes.py` remains the 37% thin wiring layer —

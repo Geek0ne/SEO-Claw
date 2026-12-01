@@ -115,3 +115,49 @@ def test_language_link_points_home() -> None:
     """中文版是默认门面，英文入口就叫 `English`；英文那份必须指回中文。"""
     assert "[English](README.en.md)" in _zh(), "英文入口链接写法变了（应显示为 English）"
     assert re.search(r"\[[^\]]+\]\(README\.md\)", _en()), "英文 README 没有指回中文版的链接"
+
+
+def test_rule_count_table_matches_registry() -> None:
+    """README 里那张「包 / 条数（页面级 / 站点级）」表必须等于注册表实况。
+
+    为什么单独立一条：规则数是这个项目**最容易被说过头**的数字，而它同时
+    出现在 README 徽标区、规则覆盖表、`--market` 示例注释、产品手册四处。
+    写四处就一定会分叉，且分叉之后没人知道该信哪个——用户 `seoclaw rules`
+    数一遍就发现对不上。
+
+    口径按**规则所在的包**统计，不是按 ``Rule.market``：``geo`` 包的规则
+    market 字段是默认的 ``base``（``Market`` 枚举里没有 geo 这个值），靠
+    「包」与加载方式隔离。按 market 统计会把 geo 的 4 条算进 base，
+    得出 22 页面对 18 的假分叉——这个坑第一次写这条用例时就踩了。
+    """
+    from seoclaw.audit.engine import _registry_with_extras
+    from seoclaw.models import Scope
+
+    reg = _registry_with_extras(("geo",))
+    actual: dict[str, list[int]] = {}
+    for rule in reg._page_rules + reg._site_rules:
+        module = type(rule).__module__
+        pack = module.split(".rules.", 1)[1].split(".", 1)[0]
+        slot = actual.setdefault(pack, [0, 0])
+        slot[0 if rule.scope is Scope.PAGE else 1] += 1
+
+    text = _zh()
+    rows = re.findall(
+        r"\|\s*[^|\n]*`(base|google|baidu|cnh_eco|geo)`[^|\n]*\|[^|\n]*\|"
+        r"\s*\*\*(\d+)\*\*（(\d+)\s*/\s*(\d+)）",
+        text,
+    )
+    assert len(rows) == 5, f"规则表应有 5 个包，实际解析到 {len(rows)} 行（表结构改了？）"
+    for pack, total, page, site in rows:
+        assert [int(page), int(site)] == actual.get(pack, [0, 0]), (
+            f"README 写 {pack} 为 {page} 页面级 / {site} 站点级，"
+            f"注册表实况是 {actual.get(pack, [0, 0])}"
+        )
+        assert int(total) == int(page) + int(site), (
+            f"{pack} 的合计 {total} != {page}+{site}"
+        )
+
+    claimed_total = int(re.search(r"规则库共 (\d+) 条", text).group(1))  # type: ignore[union-attr]
+    assert claimed_total == sum(v[0] + v[1] for v in actual.values()), (
+        f"README 说共 {claimed_total} 条，注册表实数 {sum(v[0] + v[1] for v in actual.values())}"
+    )
