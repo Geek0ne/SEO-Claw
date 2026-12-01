@@ -1200,11 +1200,30 @@ def test_brief_rejects_unknown_market_with_422(client):
 # 原始文本入口：界面上「选文件 / 粘贴」走的那条路，解析必须与 CLI 同一份
 # --------------------------------------------------------------------------
 
-_RANK_CSV = """date,page,average position,clicks,impressions
-2026-10-01,https://demo.test/hot,5,10,300
-2026-10-02,https://demo.test/hot,7,12,320
-2026-10-03,https://demo.test/hot,,8,310
-"""
+def _rank_csv() -> str:
+    """三条**相对今天**的排名数据。
+
+    ⚠️ 这里原本写死 2026-10-01~03，而查询侧用的是「今天往前 N 天」的窗口
+    （``?days=60``）。窗口一滑过这三个日期，``position is None`` 那条断言就
+    找不到空位次样本、``count`` 也从 3 变成 1——测试在**没人改动代码的情况下
+    变红**，而且是随日期变红，最难归因的那类红。实测 2026-12-02 复现：
+    count 1 != 3，只剩恰好落在边界上的那一天。
+
+    日期必须是相对量：这条用例要验的是「CLI 与网页同一条解析口径」，
+    不是「这个文件能活到哪天」。窗口窗口语义本身另有用例覆盖。
+    """
+    from datetime import date, timedelta
+
+    today = date.today()
+    rows = ["date,page,average position,clicks,impressions"]
+    for offset, position, clicks, impressions in (
+        (2, "5", 10, 300),
+        (1, "7", 12, 320),
+        (0, "", 8, 310),
+    ):
+        day = (today - timedelta(days=offset)).isoformat()
+        rows.append(f"{day},https://demo.test/hot,{position},{clicks},{impressions}")
+    return "\n".join(rows) + "\n"
 
 
 def test_rankings_raw_import_end_to_end(client):
@@ -1216,7 +1235,7 @@ def test_rankings_raw_import_end_to_end(client):
     """
     site_id = _scanned_site(client)
     r = client.post(
-        f"/api/v1/sites/{site_id}/rankings/import", json={"text": _RANK_CSV}
+        f"/api/v1/sites/{site_id}/rankings/import", json={"text": _rank_csv()}
     )
     assert r.status_code == 201, r.text
     body = r.json()
@@ -1233,14 +1252,14 @@ def test_rankings_raw_import_end_to_end(client):
 
     # 重推同一份 = 当日回补，不翻倍
     assert client.post(
-        f"/api/v1/sites/{site_id}/rankings/import", json={"text": _RANK_CSV}
+        f"/api/v1/sites/{site_id}/rankings/import", json={"text": _rank_csv()}
     ).status_code == 201
     assert client.get(f"/api/v1/sites/{site_id}/rankings?days=60").json()["count"] == 3
 
 
 def test_rankings_raw_bad_row_names_the_line(client):
     site_id = _scanned_site(client)
-    text = _RANK_CSV + "not-a-date,https://demo.test/hot,9,1,1\n"
+    text = _rank_csv() + "not-a-date,https://demo.test/hot,9,1,1\n"
     r = client.post(f"/api/v1/sites/{site_id}/rankings/import", json={"text": text})
     assert r.status_code == 201, r.text
     body = r.json()
@@ -1262,7 +1281,7 @@ def test_rankings_raw_all_bad_is_422_and_writes_nothing(client):
 
 def test_rankings_raw_site_missing_is_404(client):
     """站点必须先存在——不自动建站，也不让数据挂到无人认领的域名上。"""
-    r = client.post("/api/v1/sites/999999/rankings/import", json={"text": _RANK_CSV})
+    r = client.post("/api/v1/sites/999999/rankings/import", json={"text": _rank_csv()})
     assert r.status_code == 404, r.text
 
 
