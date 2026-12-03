@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
 
+from . import __version__
 from .api.auth import auth_middleware
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
@@ -82,7 +83,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     app = FastAPI(
         title="SEO-Claw",
-        version="0.1.0",
+        # 版本只认包里的 __version__（与 pyproject 同源）。
+        # 原先这里写死 0.1.0，而 pyproject / __init__ 早就是 0.2.0，
+        # /openapi.json 与 /docs 一直对外报着旧版本——用户按文档对版本会对不上。
+        version=__version__,
         description="站点 SEO 健康审计服务",
         lifespan=lifespan,
     )
