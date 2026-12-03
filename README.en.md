@@ -5,8 +5,8 @@
 **Evidence-based site SEO audit — it would rather miss a finding than invent one**
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/tests-798%20✓-2EA44F?logo=pytest&logoColor=white)](#-development--testing)
-[![Coverage](https://img.shields.io/badge/coverage-81.4%25-2EA44F)](#-development--testing)
+[![Tests](https://img.shields.io/badge/tests-833%20✓-2EA44F?logo=pytest&logoColor=white)](#-development--testing)
+[![Coverage](https://img.shields.io/badge/coverage-82.3%25-2EA44F)](#-development--testing)
 [![License](https://img.shields.io/badge/license-MIT-FF9900)](#-license)
 [![Code style](https://img.shields.io/badge/style-audit%20grade-black)](./DESIGN.md)
 
@@ -350,7 +350,7 @@ backend/seoclaw/
 └── 🧰 mcp_server.py    MCP server (3 read-only tools)
 ```
 
-**~20,200 lines of implementation · ~12,700 lines of tests · 796 tests (all
+**~20,900 lines of implementation · ~13,400 lines of tests · 796 tests (all
 green in practice; line counts cover `.py` under `backend/seoclaw` and `backend/tests`).**
 
 ### 🗄️ Database
@@ -377,14 +377,15 @@ pip install -e ".[api,dev]"
 pytest backend/tests -q
 ```
 
-- ✅ **798 tests** # 798 tests, all green locally; 1 module-level skip
+- ✅ **833 tests** # 833 tests, all green locally; 1 module-level skip
   (`test_mcp_server.py`, 3 cases) when the optional `mcp` extra is not installed
-- 📊 Coverage 81.4% (two local `pytest --cov` runs: 81.42% / 81.47%; CI gate
-  78%, 3.4 points of headroom). Repeated runs drift within a tenth of a point —
+- 📊 Coverage 82.3% (local `pytest --cov`: 82.33%; CI gate 78%, 4.3 points of
+  headroom). Repeated runs drift within a tenth of a point —
   the drift is one `create_all` line in `db/session.py` sharing a sqlite file across tests;
   the root cause and fix are filed as tech debt in PLAN. The gap is closing:
-  `cli.py` went from 28% to 41% (command-level cases for `rank-import` / `rules`
-  / argparse dispatch), while `api/routes.py` remains the 37% thin wiring layer —
+  `cli.py` went from 28% to 40% (command-level cases for `rank-import` / `rules`
+  / argparse dispatch), and `api/routes.py` from 37% to 47% (verification,
+  key revocation, etc.) —
   the rules, DB and parsing layers all have cases; **the era of hand-smoking the
   wiring layer should end**. Follow the command-level template in
   `test_cli_persist.py` (real files + real temp DB), **not by lowering the gate**

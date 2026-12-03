@@ -346,7 +346,7 @@ class TestLinkNoAnchorStillFires:
     img[alt] → aria-label → title → data-title，并对嵌套子元素的
     aria-label 做过修复。问题在于这里 alt/aria-label **本来就没有值**，
     而「这个链接是否对用户可见」这条事实没有被记录到 LinkRef 上
-    （LinkRef 只有 href/anchor/kind/nofollow/target_status）。
+    （LinkRef 只有 href/anchor/kind/nofollow）。
 
     真修需要：LinkRef 增加 visible/decorative 字段（models.py）+ 
     提取层回填（extract.py）。两个文件都不在我的独占范围内，

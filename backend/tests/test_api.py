@@ -1430,3 +1430,57 @@ def test_schedule_rejects_private_target_at_write_time(client):
     # 被拒之后不能留下半开状态
     got = client.get(f"/api/v1/sites/{site['id']}/schedule").json()
     assert got["interval_s"] is None, "非法 URL 被拒后仍开启了托管复扫"
+
+
+def test_site_verification_generates_token_and_instructions(client):
+    """归属验证：先生成 token，再把 DNS / meta 两条通道的写法给出来。
+
+    这两条说明是用户唯一能照着做的东西，缺了接口就等于「给了个 token 让你猜」。
+    """
+    site = client.post("/api/v1/sites", json={"domain": client.domain}).json()
+    sid = site["id"]
+
+    before = client.get(f"/api/v1/sites/{sid}/verification").json()
+    assert before["status"] == "unverified"
+
+    r = client.post(f"/api/v1/sites/{sid}/verification")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["token"], "没有生成 token"
+    assert body["dns_instructions"] and body["meta_instructions"]
+    assert body["token"] in body["dns_instructions"]
+
+
+def test_verification_check_reports_unknown_when_not_found(client):
+    """查不到 ≠ 验证失败：DNS 没传播/解析失败时应是 unknown，而不是 500。
+
+    站点名是保留测试域名（解析不了），正好覆盖这条路径。
+    """
+    site = client.post("/api/v1/sites", json={"domain": client.domain}).json()
+    sid = site["id"]
+    client.post(f"/api/v1/sites/{sid}/verification")
+
+    r = client.post(f"/api/v1/sites/{sid}/verification/check?method=meta")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] in {"unverified", "unknown", "failed"}
+
+
+def test_api_key_revoke_is_marked_not_deleted(client):
+    """撤销是**标记**，不是删除：删了历史计量的归属就找不回来了。"""
+    created = client.post("/api/v1/keys?name=temp").json()
+    key_id = None
+    for row in client.get("/api/v1/keys").json():
+        if row["name"] == "temp":
+            key_id = row["id"]
+    assert key_id is not None
+    assert created["key"], "创建时没返回明文（只返回一次）"
+
+    r = client.post(f"/api/v1/keys/{key_id}/revoke")
+    assert r.status_code == 200 and r.json()["revoked"] is True
+
+    # 幂等：再撤一次不报错，仍然是撤销状态
+    again = client.post(f"/api/v1/keys/{key_id}/revoke")
+    assert again.status_code == 200 and again.json()["revoked"] is True
+
+    rows = client.get("/api/v1/keys").json()
+    assert any(row["id"] == key_id and row["revoked"] for row in rows), "钥匙从列表里消失了"

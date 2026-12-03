@@ -85,8 +85,10 @@ class LinkRef(BaseModel):
     anchor: str = ""
     kind: LinkKind = LinkKind.EXTERNAL
     nofollow: bool = False
-    # 抓取阶段回填：内链目标最终状态码（None = 未抓）
-    target_status: Optional[int] = None
+    # ⚠️ 这里曾有一个 `target_status`（「内链目标最终状态码」），声明了很久
+    # 但**全库零写入零读取**：内链的可达性判断后来走的是 `pages_by_url`
+    # （目标作为页面被抓回来，状态码在 Page 上）。留着一个永远为 None 的字段
+    # 比没有更糟——下一个人会以为「链接级的回访已经做了」。
     # 纯装饰性链接：<a> 自身带 aria-hidden="true" 或 tabindex="-1"，且
     # 内含图片 alt 也为空。对可见用户和读屏软件都不存在，对爬虫更没有
     # 锚文本可言。ocw.mit.edu 首页 114 个「空锚」里有 96 个是这种 logo
