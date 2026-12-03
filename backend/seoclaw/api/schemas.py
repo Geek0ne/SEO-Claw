@@ -46,6 +46,7 @@ class JobOut(BaseModel):
     status: str
     url_count: int
     pages_crawled: int
+    health_score: Optional[float] = None
     error: Optional[str] = None
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None

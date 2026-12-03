@@ -308,6 +308,9 @@ async def list_jobs(
             status=j.status.value,
             url_count=j.url_count,
             pages_crawled=j.pages_crawled,
+            # 历史页要显示分数。以前 JobOut 没这个字段，前端永远走 null 分支，
+            # 「扫描历史」那列恒为「—」，看起来像一页都没抓到。
+            health_score=j.health_score,
             error=j.error,
             started_at=j.started_at,
             finished_at=j.finished_at,
@@ -326,6 +329,10 @@ async def list_issues(
     site_id: int,
     severity: Optional[str] = None,
     code: Optional[str] = None,
+    # ⚠️ 前端一直在发 status（「全部状态 / 待处理 / 已修复…」），但这个签名
+    # 里没有它 → FastAPI 静默丢弃 → 用户选「已修复」仍看到全部。
+    # 对这种靠状态闭环的产品，这是功能性误导，而不是少个筛选项。
+    status: Optional[str] = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     uow=Depends(get_uow),
@@ -335,6 +342,7 @@ async def list_issues(
         site_id,
         severity=severity,
         code=code,
+        status=status,
         limit=limit,
         offset=offset,
     )

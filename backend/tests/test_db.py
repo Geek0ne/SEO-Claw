@@ -661,3 +661,26 @@ def test_failed_scan_rolls_back_everything(acall, uow: UnitOfWork, session: Asyn
 
     assert pages_left == 0
     assert issues_left == 0
+
+
+def test_rank_recent_filters_by_date_not_row_limit(
+    acall, uow: UnitOfWork, session: AsyncSession
+) -> None:
+    """30 天窗口必须按**日期**过滤，不能靠「天×1000 行」的上限截断。
+
+    ⚠️ 旧实现是 ``.limit(days * 1000)``：1200 个 URL 的站，30 天有 36000 行，
+    上限只给 30000 → 最旧的数据被无提示丢掉，跌幅告警拿着不完整的输入
+    算出偏小的跌幅。这里用「窗口外 40 天前的一行」验证它被排除，
+    而旧实现会把它一起返回。
+    """
+    site = acall(seed_site(session))
+    today = date.today()
+    acall(uow.ranks.upsert_day(site.id, "https://example.com/a", today, clicks=1))
+    acall(
+        uow.ranks.upsert_day(
+            site.id, "https://example.com/a", today - timedelta(days=40), clicks=2
+        )
+    )
+
+    rows = acall(uow.ranks.recent(site.id, days=30))
+    assert {r.date for r in rows} == {today}, "窗口外的行被算进来了（按行数截断而非按日期）"

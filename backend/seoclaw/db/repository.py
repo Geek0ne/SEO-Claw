@@ -1354,12 +1354,25 @@ class RankHistoryRepository:
         return list((await self.session.execute(stmt)).scalars())
 
     async def recent(self, site_id: int, *, days: int = 30) -> list[m.RankHistory]:
-        """最近 N 天的全站记录（跌幅告警的输入）。"""
+        """最近 N 天的全站记录（跌幅告警的输入）。
+
+        ⚠️ 以前这里是 ``.limit(days * 1000)``——按「天 × 1000 行」截断，
+        不是按日期过滤。1200 个 URL 的站，30 天窗口有 36000 行，上限只给
+        30000：**最旧的数据被无提示丢掉**，跌幅告警拿着一份不完整的输入
+        算出偏小的跌幅，而调用方完全看不出来。现在按日期过滤（表上本来
+        就有 ``ix_rank_site_date``），上限只作为内存保险，不参与口径。
+        """
+        from datetime import date, timedelta
+
+        cutoff = date.today() - timedelta(days=days)
         stmt = (
             select(m.RankHistory)
-            .where(m.RankHistory.site_id == site_id)
+            .where(
+                m.RankHistory.site_id == site_id,
+                m.RankHistory.date >= cutoff,
+            )
             .order_by(m.RankHistory.date.desc(), m.RankHistory.url)
-            .limit(days * 1000)
+            .limit(_RANK_ROWS_MEMORY_CAP)
         )
         return list((await self.session.execute(stmt)).scalars())
 
@@ -1732,3 +1745,8 @@ __all__ = [
     "ContentBriefRepository",
     "UnitOfWork",
 ]
+
+
+#: 排名查询的内存保险。**不参与口径**：日期窗口才是口径，
+#: 这个值只防止极端站点把整表读进内存（30 天 × 10 万 URL 已远超正常规模）。
+_RANK_ROWS_MEMORY_CAP = 500_000

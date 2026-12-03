@@ -1352,3 +1352,38 @@ def test_serp_raw_wrong_format_is_actionable_422(client):
     )
     assert r.status_code == 422, r.text
     assert "什么都没写入" in r.json()["detail"]["message"]
+
+
+def test_issue_list_status_filter_is_not_silently_dropped(client):
+    """前端一直在发 status=，后端签名里没有它时 FastAPI 会**静默丢弃**。
+
+    对靠状态闭环的产品，这不是少个筛选项：用户选「已修复」仍看到全部，
+    会以为系统没记住他标过的状态。
+    """
+    site = client.post("/api/v1/sites", json={"domain": client.domain}).json()
+    client.post(f"/api/v1/sites/{site['id']}/scan", json={"max_pages": 2})
+    items = client.get(f"/api/v1/sites/{site['id']}/issues?limit=200").json()["items"]
+    assert len(items) >= 2, "需要至少两条问题才能验证筛选"
+    target = items[0]["id"]
+    client.patch(f"/api/v1/sites/{site['id']}/issues/{target}", json={"status": "fixed"})
+
+    fixed = client.get(f"/api/v1/sites/{site['id']}/issues?limit=200&status=fixed").json()
+    assert fixed["items"], "status=fixed 返回空 —— 筛选参数被丢了"
+    assert {i["status"] for i in fixed["items"]} == {"fixed"}
+
+    open_items = client.get(f"/api/v1/sites/{site['id']}/issues?limit=200&status=open").json()
+    assert target not in {i["id"] for i in open_items["items"]}, "已修复的仍出现在待处理里"
+
+
+def test_job_list_exposes_health_score(client):
+    """扫描历史必须能读到分数。
+
+    `JobOut` 以前没有 health_score 字段，前端那列永远走 null 分支，
+    整列显示「—」，看起来像每轮都没抓到页面。
+    """
+    site = client.post("/api/v1/sites", json={"domain": client.domain}).json()
+    client.post(f"/api/v1/sites/{site['id']}/scan", json={"max_pages": 2})
+
+    jobs = client.get(f"/api/v1/sites/{site['id']}/jobs").json()
+    assert jobs, "扫描历史为空"
+    assert jobs[0]["health_score"] is not None, "job 没带分数，前端只能显示 —"
