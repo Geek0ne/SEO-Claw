@@ -54,7 +54,8 @@
 - `hreflang.return_link_missing`（MEDIUM，google 包）：A 声明 B、B 不回指 A，
   GSC「缺少返回链接」的来源。
 - `link.external_broken`（MEDIUM）：外链引用失效。**默认关**，需
-  `--check-external`；限量 50、同目标一次；403/401/429 不算失效。
+  `--check-external`；限量 50、同目标一次；**只认 404/410**（403/401/429/451 是
+  「拒绝请求」，不是「地址没了」）。
 - 配套：`canonical_count`、`meta_refresh_url/delay` 采集；
   `verify_external_links()`；黄金样本 101 条覆盖 52/52 默认规则。
 

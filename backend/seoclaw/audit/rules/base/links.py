@@ -360,16 +360,20 @@ class ExternalLinkBroken(Rule):
             # 当成「都正常」——这里必须沉默，而不是报 0 条。
             return
 
-        # 403/401 是「拒绝本次请求」（WAF / 反爬），429/408 是限流与超时，
-        # 三者都不能证明链接失效。
-        skipped = {0, 401, 403, 408, 429}
+        # 只认 404/410：这是「地址确实没了」的正面证据。
+        #
+        # 其余 4xx 一律不报——它们证明的是「这次请求被拒绝」，不是「链接失效」：
+        # 401/403 是登录墙 / WAF 反爬；429 是限流；451 是区域性法律屏蔽
+        # （实测 LinkedIn 对部分出口 IP 就回 451，而用户在自己国家能正常打开）。
+        # 把这类报成死链，用户会去删一条其实有效的引用。
+        definitive = {404, 410}
         bad: dict[str, dict[str, object]] = {}
         for p in ctx.all_pages:
             for link in p.links:
                 if link.kind.value != "external" or _is_infra_url(link.href):
                     continue
                 status = status_map.get(normalize_url(link.href))
-                if not isinstance(status, int) or status < 400 or status in skipped:
+                if not isinstance(status, int) or status not in definitive:
                     continue
                 key = normalize_url(link.href)
                 entry = bad.get(key)
@@ -398,7 +402,7 @@ class ExternalLinkBroken(Rule):
                 "checked_count": len(status_map),
                 "note": (
                     "只统计本次实际回访过的外链（--check-external 限量采样）；"
-                    "403/401/429 不算失效"
+                    "只认 404/410，403/401/429/451 等「拒绝请求」不算失效"
                 ),
             },
         )

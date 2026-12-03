@@ -570,7 +570,13 @@ class Crawler:
         result = self._probe_targets(targets)
         return result
 
-    def _probe_targets(self, targets: dict[str, str]) -> dict[str, int]:
+    def _probe_targets(
+        self,
+        targets: dict[str, str],
+        *,
+        timeout: Optional[float] = None,
+        budget_seconds: Optional[float] = None,
+    ) -> dict[str, int]:
         """对 {归一化URL: 原始URL} 逐个探 HTTP 状态码，返回 {归一化URL: 状态码}。
 
         HEAD 不被支持时（403/405/501）退回 GET——很多 CDN/图床对 HEAD
@@ -578,15 +584,21 @@ class Crawler:
         请求失败记 0（区别于 404：连都没连上）。
         """
         result: dict[str, int] = {}
+        deadline = time.monotonic() + budget_seconds if budget_seconds else None
         for key, url in targets.items():
+            # 预算用完就停：外链散落在别人家的服务器上，一个不响应的目标
+            # 就可能把整次扫描拖到超时。结果里只保留已回访的部分，
+            # 规则侧按 checked_count 如实交代覆盖范围。
+            if deadline is not None and time.monotonic() > deadline:
+                break
             self.limiter.wait(urlparse(url).netloc)
             try:
-                resp = self.client.head(url)
+                resp = self.client.head(url, timeout=timeout)
                 if resp.status_code in (403, 405, 501):  # HEAD 不被支持，退回 GET
                     # ⚠️ 只用 stream 拿到状态码就关，不读正文：
                     # 这里的目的只是「这个图还在不在」，回退 GET 却把整张图
                     # 读进内存（og:image 常见 1~3MB，一次扫几十个就是几十 MB）。
-                    with self.client.stream("GET", url) as get_resp:
+                    with self.client.stream("GET", url, timeout=timeout) as get_resp:
                         result[key] = get_resp.status_code
                     continue
                 result[key] = resp.status_code
@@ -649,7 +661,15 @@ class Crawler:
                 if len(targets) >= limit:
                     break
                 targets[key] = href
-        return self._probe_targets(targets)
+        # ⚠️ 外链回访必须用**更短**的超时并设总预算：实测 djangoproject 的
+        # 20 页里有几十个外链（GitHub/PyPI/社交站），在受限网络下几个目标
+        # 就能各耗 20 秒，整次扫描被拖到超时。5 秒 + 60 秒总预算，
+        # 宁可少核几个，也不让一个不响应的外站决定扫描时长。
+        return self._probe_targets(
+            targets,
+            timeout=min(self.config.timeout, 5.0),
+            budget_seconds=60.0,
+        )
 
     # -- 内部方法 ---------------------------------------------------------
 

@@ -211,9 +211,13 @@ def test_external_broken_silent_without_probe() -> None:
 
 
 def test_external_broken_ignores_waf_and_rate_limit() -> None:
-    """403/401/429 不能证明引用失效（WAF、反爬、限流都会这样回）。"""
+    """只有 404/410 是「地址没了」；其余 4xx 证明的是「这次请求被拒绝」。
+
+    403 是 WAF，429 是限流，451 是区域性法律屏蔽（LinkedIn 实测会回 451，
+    但用户在自己国家能正常打开）。把这些报成死链，用户会去删有效引用。
+    """
     src = _with_external("https://demo.test/post", "https://other.test/source")
-    for status in (401, 403, 429, 408):
+    for status in (400, 401, 403, 405, 429, 451, 408):
         facts = {"external_link_status": {"other.test/source": status}}
         assert not [
             i for i in _issues([src], facts) if i.code == "link.external_broken"
