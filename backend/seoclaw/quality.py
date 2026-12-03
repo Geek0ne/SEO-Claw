@@ -994,6 +994,122 @@ SELFTEST_CASES: tuple[SelfTestCase, ...] = (
         html=_html(),
         site_facts={"sitemap_member_urls": ["demo.test/"]},
     ),
+    # ── 收录信号与引用健康（2026-12 新增） ────────────────────
+    SelfTestCase(
+        code="canonical.multiple",
+        expect="fires",
+        note="两个不同 canonical 应报",
+        html=_html(
+            canonical="https://demo.test/a",
+            head_extra='<link rel="canonical" href="https://demo.test/b">',
+        ),
+    ),
+    SelfTestCase(
+        code="canonical.multiple",
+        expect="silent",
+        note="单个 canonical 不报",
+        html=_html(canonical="https://demo.test/page"),
+    ),
+    SelfTestCase(
+        code="canonical.not_terminal",
+        expect="fires",
+        note="canonical 指向又会跳转的地址应报",
+        url="https://demo.test/p",
+        html=_html(canonical="https://demo.test/old"),
+        extra_pages=(
+            {
+                "url": "https://demo.test/old",
+                "final_url": "https://demo.test/new",
+                "redirect_chain": ("https://demo.test/old", "https://demo.test/new"),
+            },
+        ),
+    ),
+    SelfTestCase(
+        code="canonical.not_terminal",
+        expect="silent",
+        note="canonical 已指向终点时不报",
+        url="https://demo.test/p",
+        html=_html(canonical="https://demo.test/b"),
+        extra_pages=({"url": "https://demo.test/b"},),
+    ),
+    SelfTestCase(
+        code="redirect.meta_refresh",
+        expect="fires",
+        note="meta refresh 跳转到别页应报",
+        html=_html(head_extra='<meta http-equiv="refresh" content="0; url=/new">'),
+    ),
+    SelfTestCase(
+        code="redirect.meta_refresh",
+        expect="silent",
+        note="定时刷新本页不是跳转，不报",
+        html=_html(head_extra='<meta http-equiv="refresh" content="30">'),
+    ),
+    SelfTestCase(
+        code="noindex.non_html",
+        expect="fires",
+        note="PDF 带响应头 noindex 应报（HTML 里看不到）",
+        html=_html(),
+        extra_pages=(
+            {
+                "url": "https://demo.test/white.pdf",
+                "content_type": "application/pdf",
+                "x_robots_tag": "noindex",
+            },
+        ),
+    ),
+    SelfTestCase(
+        code="noindex.non_html",
+        expect="silent",
+        note="没有非 HTML 资源被屏蔽时不报",
+        html=_html(),
+    ),
+    SelfTestCase(
+        code="link.external_broken",
+        expect="fires",
+        note="外链目标 404 应报（需回访数据）",
+        html=_html(links=[("https://other.test/src", "引用来源")]),
+        site_facts={"external_link_status": {"other.test/src": 404}},
+    ),
+    SelfTestCase(
+        code="link.external_broken",
+        expect="silent",
+        note="没开外链回访时不猜",
+        html=_html(links=[("https://other.test/src", "引用来源")]),
+    ),
+    SelfTestCase(
+        code="hreflang.return_link_missing",
+        expect="fires",
+        note="对方声明了本页、本页没回指时应报",
+        # 英文首页声明了中文页；中文页只声明了自己，没有回指英文页
+        html=_html(
+            head_extra='<link rel="alternate" hreflang="zh-CN" href="https://demo.test/zh/">'
+        ),
+        url="https://demo.test/",
+        extra_pages=(
+            {
+                "url": "https://demo.test/zh/",
+                "hreflang": [("zh-CN", "https://demo.test/zh/")],
+            },
+        ),
+        markets=("google",),
+    ),
+    SelfTestCase(
+        code="hreflang.return_link_missing",
+        expect="silent",
+        note="双向声明齐全时不报",
+        html=_html(head_extra='<link rel="alternate" hreflang="zh-CN" href="https://demo.test/zh/">'),
+        url="https://demo.test/",
+        extra_pages=(
+            {
+                "url": "https://demo.test/zh/",
+                "hreflang": [
+                    ("zh-CN", "https://demo.test/zh/"),
+                    ("en", "https://demo.test/"),
+                ],
+            },
+        ),
+        markets=("google",),
+    ),
     # ── 需要数据量门槛的规则 ──────────────────────────────────
     SelfTestCase(
         code="orphan.page",
@@ -1034,10 +1150,13 @@ def _run_case(case: SelfTestCase) -> dict[str, Any]:
                 url,
                 html,
                 status_code=int(spec.get("status", 200)),
+                content_type=str(spec.get("content_type") or "text/html"),
                 final_url=spec.get("final_url") or url,
                 depth=case.depth,
             )
             page.x_robots_tag = spec.get("x_robots_tag")
+            if spec.get("hreflang"):
+                page.hreflang = [tuple(x) for x in spec["hreflang"]]
             page.redirect_chain = list(spec.get("redirect_chain") or ())
             page.redirect_status = list(
                 spec.get("redirect_status")

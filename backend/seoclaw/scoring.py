@@ -43,6 +43,8 @@ _CODE_DIMENSION: dict[str, str] = {
     # 落到默认的 content，于是「站点没有 sitemap」被算进了内容分。
     "redirect.": "crawlability",
     "sitemap.": "crawlability",
+    # hreflang 是「多语言版本能不能被正确收录」的问题，不是文案质量
+    "hreflang.": "crawlability",
     "title.missing": "crawlability",
     "title.too": "content",
     "title.duplicate": "content",

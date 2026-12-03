@@ -39,12 +39,12 @@ SEO-Claw 抓取一个站点，按市场规则包执行审计，输出「最该�
 - 可选 JS 渲染（`--render-js`，需本机有 Chromium，慢 10~50 倍）
 - ⚠️ 抓取是**限速串行**的，不是并发。这是对第三方站点的礼貌约束，不是性能缺陷
 
-### 2. 规则引擎（50 条，按市场分包）
+### 2. 规则引擎（56 条，按市场分包）
 
 | 包 | 市场 | 条数（页面级 / 站点级） | 启用方式 |
 |---|---|---|---|
-| `base` | 通用 | **29**（18 / 11） | 默认加载 |
-| `google` | Google | **11**（10 / 1） | `--market google` |
+| `base` | 通用 | **34**（21 / 13） | 默认加载 |
+| `google` | Google | **12**（11 / 1） | `--market google` |
 | `baidu` | 百度 | **5**（3 / 2） | `--market baidu` |
 | `cnh_eco` | 微信搜一搜可索引性 | **1**（0 / 1） | `--market cnh_eco` |
 | `geo` | AI 搜索引用性（实验性） | **4**（4 / 0） | `--market geo`（点名才加载） |
@@ -52,9 +52,9 @@ SEO-Claw 抓取一个站点，按市场规则包执行审计，输出「最该�
 `--market` 是叠加语义（始终包含 `base`）：
 
 ```bash
-seoclaw scan example.com                                  # 29 条
-seoclaw scan example.com --market google                  # 40 条
-seoclaw scan example.com --market baidu --market google    # 45 条
+seoclaw scan example.com                                  # 34 条
+seoclaw scan example.com --market google                  # 46 条
+seoclaw scan example.com --market baidu --market google    # 51 条
 ```
 
 覆盖范围：title / meta description / H1 / canonical / noindex（meta 与 `X-Robots-Tag` 响应头）/

@@ -121,7 +121,15 @@ class Page(BaseModel):
     title: Optional[str] = None
     meta_description: Optional[str] = None
     canonical: Optional[str] = None
+    # 页面里**不同**的 canonical 地址个数。1 = 正常；>1 = 多个互相矛盾的
+    # 规范声明，搜索引擎通常两个都不信。模板重复输出同一个值不算（已去重）。
+    canonical_count: int = 0
     robots_meta: Optional[str] = None
+    # ``<meta http-equiv="refresh" content="0;url=...">`` 的目标与延迟（秒）。
+    # 老站常见的「伪跳转」：用户会看到闪一下，搜索引擎按跳转处理但
+    # 抓取预算与权重传递都不如 301，配错还会把整站跳到错误地址。
+    meta_refresh_url: Optional[str] = None
+    meta_refresh_delay: Optional[int] = None
     viewport: Optional[str] = None
     lang: Optional[str] = None
 

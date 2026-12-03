@@ -60,7 +60,7 @@
 
 | | 能力 |
 |---|---|
-| 🧭 | **规则引擎** —— 50 条检查项按市场分包（base / google / baidu / cnh_eco / geo），页面级与站点级分层，实验包与已验证规则物理隔离 |
+| 🧭 | **规则引擎** —— 56 条检查项按市场分包（base / google / baidu / cnh_eco / geo），页面级与站点级分层，实验包与已验证规则物理隔离 |
 | 🕷️ | **礼貌爬虫** —— BFS 抓取、限速、自适应降速、熔断、代理轮换、断点续传、ETag/304 增量扫描 |
 | 🧾 | **多格式报告** —— 终端 / Markdown / JSON / 单文件 HTML（无外链、可离线打开、可直接交付客户） |
 | 🩹 | **整改工单（处方包）** —— 把问题变成「改前 → 改后」的可落地修复动作，md / json / csv / diff 四格式；可信度分三档（可照抄 / 机器起草待润色 / 只给配方），判不了的转人工不硬凑 |
@@ -193,12 +193,12 @@ CSV / JSON 都认（不给 `--format` 时按扩展名和内容自动判断），
 <a id="-规则覆盖"></a>
 ## 📏 规则覆盖
 
-**规则库共 50 条**，按市场分包、按需组合：
+**规则库共 56 条**，按市场分包、按需组合：
 
 | 包 | 市场 | 条数（页面级 / 站点级） | 启用方式 |
 |---|---|---|---|
-| 🟢 `base` | 通用 | **29**（18 / 11） | 默认加载 |
-| 🔵 `google` | Google | **11**（10 / 1） | `--market google` |
+| 🟢 `base` | 通用 | **34**（21 / 13） | 默认加载 |
+| 🔵 `google` | Google | **12**（11 / 1） | `--market google` |
 | 🟠 `baidu` | 百度 | **5**（3 / 2） | `--market baidu` |
 | 💬 `cnh_eco` | 微信搜一搜 | **1**（0 / 1） | `--market cnh_eco` |
 | 🧪 `geo` | AI 搜索引用性（实验性） | **4**（4 / 0） | `--market geo`（点名才加载，不进默认扫描） |
@@ -206,10 +206,10 @@ CSV / JSON 都认（不给 `--format` 时按扩展名和内容自动判断），
 `--market` 采用叠加语义（始终包含 `base`）：
 
 ```bash
-seoclaw scan example.com                     # 29 条（base）
-seoclaw scan example.com --market google     # 40 条（base + google）
-seoclaw scan example.com --market baidu      # 34 条（base + baidu）
-seoclaw scan example.com --market baidu --market google   # 45 条
+seoclaw scan example.com                     # 34 条（base）
+seoclaw scan example.com --market google     # 46 条（base + google）
+seoclaw scan example.com --market baidu      # 39 条（base + baidu）
+seoclaw scan example.com --market baidu --market google   # 51 条
 ```
 
 **覆盖范围**：title / meta description / H1 / canonical / noindex（meta 与**响应头**）/ 图片 alt / 内链锚文本 / **内链死链与 5xx** / **重定向链** / 点击深度 / 孤岛页 / 混合内容 / 结构化数据 / 软 404 / **sitemap 与真实状态是否一致** / robots.txt / hreflang / viewport / Open Graph / ICP 备案 / 微信搜一搜可索引性等。

@@ -417,3 +417,63 @@ class SocialImageInvalid(Rule):
                     "verdict_explain": "封面图回访失败，分享卡片会显示空白",
                 },
             )
+
+
+@reg.register
+class HreflangReturnLinkMissing(Rule):
+    code = "hreflang.return_link_missing"
+    market = Market.GOOGLE
+    severity = Severity.MEDIUM
+    title = "hreflang 缺少回链（对方声明了本页，本页没有回指）"
+    description = (
+        "另一页的 hreflang 集合里声明了本页，但本页的 hreflang 集合里没有回指向它。"
+        "Google 要求 hreflang 必须**双向确认**：单向声明一律被忽略，"
+        "Search Console 会报「缺少返回链接」。多语言站最常见的成因是新增语言版本时"
+        "只改了新页、忘了回头补旧页。"
+    )
+    fix_hint = (
+        "在本页的 hreflang 集合中补上指向对方的条目，且语言代码与对方页面一致；"
+        "如果对方那条是误加的（该语言版本已下线），删对方的条目而不是在本页硬补。"
+    )
+    fix_example = (
+        '<link rel="alternate" hreflang="en" href="https://example.com/">\n'
+        '<link rel="alternate" hreflang="zh-CN" href="https://example.com/zh/">'
+    )
+    # ⚠️ 只看「已抓到的页面」：对方没抓到就无从判断它有没有回链，
+    # 这时沉默（与「没看到内链」不等于「没有内链」同一套纪律）。
+
+    def check(self, page: Page, ctx: RuleContext) -> Iterable[Issue]:
+        if page.status_code != 200 or not page.hreflang:
+            return
+
+        self_key = normalize_url(page.url)
+        if page.final_url:
+            self_key = normalize_url(page.final_url)
+
+        declarers: list[str] = []
+        for other in ctx.all_pages:
+            if other is page or other.status_code != 200 or not other.hreflang:
+                continue
+            for _lang, href in other.hreflang:
+                if normalize_url(href) in {self_key, normalize_url(page.url)}:
+                    declarers.append(other.url)
+                    break
+        if not declarers:
+            return
+
+        back_links = {normalize_url(href) for _lang, href in page.hreflang}
+        missing = sorted(
+            d for d in declarers if normalize_url(d) not in back_links
+        )
+        if not missing:
+            return
+
+        yield self._issue(
+            page,
+            {
+                "declared_by_count": len(missing),
+                "declared_by": missing[:10],
+                "own_hreflang": [f"{code} → {href}" for code, href in page.hreflang][:10],
+                "note": "只核对本次抓到的页面；未抓到的对方页面不作判断",
+            },
+        )

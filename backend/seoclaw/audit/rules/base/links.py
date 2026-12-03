@@ -334,3 +334,71 @@ class RedirectChainLong(Rule):
             },
             severity=Severity.LOW if hops == 2 else Severity.MEDIUM,
         )
+
+
+@reg.register
+class ExternalLinkBroken(Rule):
+    code = "link.external_broken"
+    uses_site_facts = True
+    severity = Severity.MEDIUM
+    scope = Scope.SITE
+    title = "外链指向打不开的地址（引用失效）"
+    description = (
+        "页面上引用了外站地址，而它现在返回 404/410。对内容站来说这是**引用失效**："
+        "读者点过去撞墙，文章的可信度也随之下降；搜索引擎会顺着外链发现死地址，"
+        "长期积累会让页面质量评分变差。"
+    )
+    fix_hint = (
+        "逐条处理：目标换了地址 → 改成新地址；内容已删除 → 换成等价来源，"
+        "或把链接改成纯文本；找不到替代 → 直接删掉该链接。"
+    )
+
+    def check(self, page: Page, ctx: RuleContext) -> Iterable[Issue]:
+        status_map = ctx.site_facts.get("external_link_status")
+        if not status_map:
+            # 没开 --check-external 时没有任何回访数据。**不能**把「没查」
+            # 当成「都正常」——这里必须沉默，而不是报 0 条。
+            return
+
+        # 403/401 是「拒绝本次请求」（WAF / 反爬），429/408 是限流与超时，
+        # 三者都不能证明链接失效。
+        skipped = {0, 401, 403, 408, 429}
+        bad: dict[str, dict[str, object]] = {}
+        for p in ctx.all_pages:
+            for link in p.links:
+                if link.kind.value != "external" or _is_infra_url(link.href):
+                    continue
+                status = status_map.get(normalize_url(link.href))
+                if not isinstance(status, int) or status < 400 or status in skipped:
+                    continue
+                key = normalize_url(link.href)
+                entry = bad.get(key)
+                if entry is None:
+                    entry = {"url": link.href, "status": status, "sources": []}
+                    bad[key] = entry
+                sources = entry["sources"]
+                if isinstance(sources, list) and p.url not in sources and len(sources) < 5:
+                    sources.append(p.url)
+
+        if not bad:
+            return
+        # 按状态码倒序（410 比 404 更"确定"），类型上显式收窄，避免 int(object)
+        samples = sorted(
+            bad.values(),
+            key=lambda e: (
+                -(e["status"] if isinstance(e["status"], int) else 0),
+                str(e["url"]),
+            ),
+        )
+        yield self._site_issue(
+            ctx,
+            {
+                "broken_count": len(bad),
+                "samples": samples[:20],
+                "checked_count": len(status_map),
+                "note": (
+                    "只统计本次实际回访过的外链（--check-external 限量采样）；"
+                    "403/401/429 不算失效"
+                ),
+            },
+        )

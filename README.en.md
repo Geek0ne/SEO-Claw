@@ -210,12 +210,12 @@ updates instead of duplicating. REST equivalents:
 <a id="-rule-coverage"></a>
 ## 📏 Rule coverage
 
-**50 rules in total**, packaged per market and combined on demand:
+**56 rules in total**, packaged per market and combined on demand:
 
 | Pack | Market | Rules (page / site) | Enabled via |
 |---|---|---|---|
-| 🟢 `base` | Universal | **29** (18 / 11) | loaded by default |
-| 🔵 `google` | Google | **11** (10 / 1) | `--market google` |
+| 🟢 `base` | Universal | **34** (21 / 13) | loaded by default |
+| 🔵 `google` | Google | **12** (11 / 1) | `--market google` |
 | 🟠 `baidu` | Baidu | **5** (3 / 2) | `--market baidu` |
 | 💬 `cnh_eco` | WeChat Search | **1** (0 / 1) | `--market cnh_eco` |
 | 🧪 `geo` | AI-search citability (experimental) | **4** (4 / 0) | `--market geo` (opt-in only) |
@@ -223,9 +223,9 @@ updates instead of duplicating. REST equivalents:
 `--market` is additive (`base` is always included):
 
 ```bash
-seoclaw scan example.com                     # 29 rules (base)
-seoclaw scan example.com --market google     # 40 (base + google)
-seoclaw scan example.com --market baidu      # 34 (base + baidu)
+seoclaw scan example.com                     # 34 rules (base)
+seoclaw scan example.com --market google     # 46 (base + google)
+seoclaw scan example.com --market baidu      # 39 (base + baidu)
 seoclaw scan example.com --market baidu --market google   # 45
 ```
 

@@ -82,8 +82,8 @@ def test_geo_not_loaded_by_default():
     # 规则数是**兜底警报**，不是产品指标：它只用来接住「规则被静默地删掉/
     # 重复注册」这类事故。有意新增规则时同步改这里，并在提交信息里写明新增了
     # 哪几条——README 里的 43/50 那类数字另由 docs 一致性用例钉住。
-    assert len(all_codes) == 46, (
-        f"默认规则数变了（{len(all_codes)} != 46）。"
+    assert len(all_codes) == 52, (
+        f"默认规则数变了（{len(all_codes)} != 52）。"
         "有意增删规则请同步更新本用例与 README；非有意则说明注册表出了问题"
     )
 

@@ -623,6 +623,34 @@ class Crawler:
                 targets[key] = page.og_image
         return self._probe_targets(targets)
 
+    def verify_external_links(self, pages: list[Page], limit: int = 50) -> dict[str, int]:
+        """回访外链目标，拿到 HTTP 状态码。只在显式开启时调用。
+
+        为什么默认关：这是**向第三方站点发请求**。内链是「你自己的站，扫描
+        本来就该抓」，外链不是——它们散落在别人家的服务器上，默认去敲一遍
+        既增加对方负担，也让一次扫描的耗时不可控。所以做成显式开关，
+        且限量采样（同一目标只打一次）。
+
+        返回 ``{归一化URL: 状态码}``，失败记 0（连都没连上）。
+        """
+        targets: dict[str, str] = {}
+        for p in pages:
+            if p.status_code != 200 or p.error:
+                continue
+            for link in p.links:
+                if link.kind.value != "external":
+                    continue
+                href = (link.href or "").strip()
+                if not href.lower().startswith(("http://", "https://")):
+                    continue  # mailto:/tel:/javascript: 不是可回访的目标
+                key = normalize_url(href)
+                if not key or key in targets:
+                    continue
+                if len(targets) >= limit:
+                    break
+                targets[key] = href
+        return self._probe_targets(targets)
+
     # -- 内部方法 ---------------------------------------------------------
 
     def _fetch(self, url: str, depth: int, discovered_from: Optional[str]) -> Optional[Page]:

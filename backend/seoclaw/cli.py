@@ -257,13 +257,18 @@ def cmd_scan(args: argparse.Namespace) -> int:
     # 回访外部目标。canonical：区分「指向不存在的地址」与「有意的版本别名/合并」；
     # og:image：区分「封面图真的打不开」与「根本没回访过」。
     # 合在一个 verifier 里，避免开两个 HTTP 客户端。
-    if not args.no_verify_canonical or not args.no_verify_og_image:
+    if not args.no_verify_canonical or not args.no_verify_og_image or args.check_external:
         with Crawler(cfg) as verifier:
             if not args.no_verify_canonical:
                 site_facts["canonical_target_status"] = verifier.verify_canonical_targets(pages)
                 checked = len(site_facts.get("canonical_target_status") or {})
                 if checked:
                     print(f"→ canonical 目标回访：{checked} 个", file=sys.stderr)
+            if args.check_external:
+                site_facts["external_link_status"] = verifier.verify_external_links(pages)
+                n_ext = len(site_facts.get("external_link_status") or {})
+                if n_ext:
+                    print(f"→ 外链回访：{n_ext} 个", file=sys.stderr)
             if not args.no_verify_og_image:
                 # ⚠️ 之前这个键没人写，`og:image.broken` 在生产里是条死规则：
                 # 规则写得对（没回访就不猜），但没人喂数据，测试里手塞值就绿了。
@@ -747,6 +752,11 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--ignore-robots", action="store_true", help="⚠️ 忽略 robots.txt，仅限你自有站点调试")
     scan.add_argument("--no-verify-canonical", action="store_true",
                       help="跳过 canonical 目标回访（会少一批请求）")
+    scan.add_argument(
+        "--check-external",
+        action="store_true",
+        help="回访外链目标（限量采样），把引用失效也算进来；默认关（会向第三方站点发请求）",
+    )
     scan.add_argument("--no-verify-og-image", action="store_true",
                       help="跳过 og:image 回访（会少一批请求；跳过则分享卡片类问题不报）")
     scan.add_argument("--adaptive-backoff", dest="adaptive_backoff", action="store_true", default=True,

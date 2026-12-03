@@ -337,6 +337,22 @@ def _extract_head(doc: Any, page: Page, base_url: str, domain: str) -> None:
     if canon_nodes:
         raw = canon_nodes[0].strip()
         page.canonical = urljoin(base_url, raw) if raw else None
+        # 不同地址才算「多个 canonical」：大量 CMS 会把同一个 canonical
+        # 重复输出两次（组件各自渲染一遍），那不会造成任何歧义。
+        distinct = {
+            urljoin(base_url, h.strip()) for h in canon_nodes if h and h.strip()
+        }
+        page.canonical_count = len(distinct)
+
+    # meta refresh：老站常见的伪跳转
+    refresh = doc.xpath(
+        "//meta[translate(@http-equiv, 'REFRESH', 'refresh') = 'refresh']/@content"
+    )
+    if refresh:
+        target, delay = _parse_meta_refresh(refresh[0])
+        if target:
+            page.meta_refresh_url = urljoin(base_url, target)
+            page.meta_refresh_delay = delay
 
     # <html lang>
     html_nodes = doc.xpath("//html")
@@ -385,6 +401,28 @@ def _extract_i18n_and_social(doc: Any, page: Page, base_url: str) -> None:
             page.og_url = urljoin(base_url, content)
         elif key == "twitter:card":
             page.twitter_card = content
+
+
+_REFRESH_URL_RE = re.compile(r"""url\s*=\s*['"]?([^'";]+)""", re.IGNORECASE)
+
+
+def _parse_meta_refresh(content: str) -> tuple[Optional[str], Optional[int]]:
+    """解析 ``content="0; url=/new"`` → (目标, 延迟秒)。
+
+    浏览器接受的写法比规范宽：``url=`` 大小写混用、带不带引号、分号后有没有
+    空格都常见。延迟取缺省 0（等价于立即跳转）。
+    """
+    raw = (content or "").strip()
+    if not raw:
+        return None, None
+    delay = 0
+    m = re.match(r"\s*(\d+)", raw)
+    if m:
+        delay = int(m.group(1))
+    u = _REFRESH_URL_RE.search(raw)
+    if not u:
+        return None, delay
+    return u.group(1).strip(), delay
 
 
 def _extract_headings(doc: Any, page: Page) -> None:
