@@ -157,6 +157,7 @@ class SitemapBrokenUrl(Rule):
         members_set = set(members)
 
         checked = 0
+        has_dead = False
         broken: list[dict[str, object]] = []
         for p in ctx.all_pages:
             key = normalize_url(p.url)
@@ -166,12 +167,15 @@ class SitemapBrokenUrl(Rule):
             status = p.status_code
             if status in (0, 408, 429) or status < 400:
                 continue
+            # 4xx 是「确定不在这里了」，5xx 可能只是抖动，两者严重级不同。
+            # 在循环里顺手记，不在后面再对 dict 里的 object 做 int() ——
+            # 那样 mypy 会报 call-overload，而 CI 的 mypy 门槛是真的在跑。
+            if 400 <= status < 500:
+                has_dead = True
             broken.append({"url": p.url, "status": status})
 
         if not broken:
             return
-
-        has_dead = any(400 <= int(b["status"]) < 500 for b in broken)  # type: ignore[arg-type]
         yield self._site_issue(
             ctx,
             {
