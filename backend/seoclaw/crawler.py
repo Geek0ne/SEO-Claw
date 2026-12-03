@@ -27,7 +27,7 @@ from urllib.parse import urlparse, urlunparse
 
 import httpx
 
-from .extract import extract_page
+from .extract import extract_page, is_html_response
 from .models import Page
 from .render import RenderConfig, Renderer
 from .sitemap import SitemapFinder, SitemapResult
@@ -583,7 +583,12 @@ class Crawler:
             try:
                 resp = self.client.head(url)
                 if resp.status_code in (403, 405, 501):  # HEAD 不被支持，退回 GET
-                    resp = self.client.get(url)
+                    # ⚠️ 只用 stream 拿到状态码就关，不读正文：
+                    # 这里的目的只是「这个图还在不在」，回退 GET 却把整张图
+                    # 读进内存（og:image 常见 1~3MB，一次扫几十个就是几十 MB）。
+                    with self.client.stream("GET", url) as get_resp:
+                        result[key] = get_resp.status_code
+                    continue
                 result[key] = resp.status_code
             except httpx.HTTPError:
                 result[key] = 0
@@ -635,7 +640,112 @@ class Crawler:
         if headers:
             self.conditional_sent += 1
         try:
-            resp = self.client.get(url, headers=headers or None)
+            # ⚠️ 必须用 stream，不能用 get：`get` 会先把**整个响应体**读进内存，
+            # 然后才轮到 `len(resp.content) > max_html_bytes` 判断。于是
+            # 「防超大文件」这道闸本身成了漏洞——内链指向一个 500MB 的 PDF，
+            # 程序会先把它完整下完，再告诉你「这个文件太大」。
+            # 流式读还顺带省掉另一笔：图片/PDF 这类根本不参与解析的响应，
+            # 现在一个字节都不读（以前也要下完）。
+            with self.client.stream("GET", url, headers=headers or None) as resp:
+                # 304：内容没变。复用上一轮的解析结果，但**必须重新落 etag/时间戳**，
+                # 并标 not_modified=True —— 规则层据此知道「这次没重新检查过」，
+                # 不能把缓存当成「检查过且没问题」。增量扫描最容易出的错就在这里。
+                if resp.status_code == 304 and prior is not None:
+                    self.not_modified_count += 1
+                    cached = prior.model_copy(
+                        update={
+                            "etag": resp.headers.get("etag") or prior.etag,
+                            "last_modified": resp.headers.get("last-modified")
+                            or prior.last_modified,
+                            # 304 也可能带回新的 X-Robots-Tag（CDN 改了屏蔽策略但内容没变）。
+                            # 头里没有就沿用上一轮的结论，别把它抹成 None——
+                            # None 在规则层的含义是「没拿到这个头」，不是「头里没写 noindex」。
+                            "x_robots_tag": _x_robots_tag(resp) or prior.x_robots_tag,
+                            "not_modified": True,
+                            "elapsed_ms": int((time.monotonic() - start) * 1000),
+                        }
+                    )
+                    return cached
+
+                content_type = resp.headers.get("content-type", "")
+                readable = is_html_response(content_type)
+
+                chunks: list[bytes] = []
+                total = 0
+                too_large = False
+                if readable:
+                    for chunk in resp.iter_bytes():
+                        total += len(chunk)
+                        if total > self.config.max_html_bytes:
+                            too_large = True
+                            break  # 超限即断，不再继续从对端拉数据
+                        chunks.append(chunk)
+
+                elapsed = int((time.monotonic() - start) * 1000)
+                if too_large:
+                    return Page(
+                        url=url,
+                        status_code=resp.status_code,
+                        depth=depth,
+                        discovered_from=discovered_from,
+                        error="too_large",
+                        is_html=False,
+                    )
+
+                raw = _decode_html(b"".join(chunks), resp) if readable else ""
+
+                page = extract_page(
+                    url=url,
+                    raw_html=raw,
+                    status_code=resp.status_code,
+                    content_type=content_type,
+                    final_url=str(resp.url),
+                    depth=depth,
+                    discovered_from=discovered_from,
+                    elapsed_ms=elapsed,
+                )
+                page.etag = resp.headers.get("etag")
+                page.last_modified = resp.headers.get("last-modified")
+                # HTTP 层的两个事实，HTML 里一个字都看不到：
+                #   x_robots_tag —— 网关/CDN 上配的屏蔽，源码完全无痕；
+                #   redirect_chain —— follow_redirects=True 会把整条链吞掉，只剩 final_url，
+                #   而「跳了几跳」正是抓取预算损耗的直接证据。
+                page.x_robots_tag = _x_robots_tag(resp)
+                page.redirect_chain = _redirect_chain(resp)
+                page.redirect_status = _redirect_status(resp)
+
+                # JS 渲染：只在「静态 HTML 看起来是 SPA 空壳」时才做，不是每页都渲染。
+                # 实测依据：go.dev 静态 HTML 里几乎没有 <a>，不开渲染只抓到 1 个 URL。
+                if self.config.render_js and self._needs_render(page):
+                    rendered, status = self._render(url)
+                    page.render_status = status
+                    if rendered:
+                        rpage = extract_page(
+                            url=url,
+                            raw_html=rendered,
+                            status_code=page.status_code,
+                            content_type="text/html",
+                            final_url=page.final_url or str(resp.url),
+                            depth=depth,
+                            discovered_from=discovered_from,
+                            elapsed_ms=elapsed,
+                        )
+                        # 只有渲染后「链接或正文更丰富」才采纳，否则保留静态结果
+                        if (
+                            rpage.internal_link_count > page.internal_link_count
+                            or rpage.word_count > page.word_count
+                        ):
+                            rpage.render_status = status
+                            # 渲染结果是重新解析出来的 Page，没走过 _fetch 的那几行赋值。
+                            # 不补这一步，开了 --render-js 的页面会凭空丢掉响应头与
+                            # 重定向链——「开了增强能力反而少了两类结论」，最难发现。
+                            rpage.etag = page.etag
+                            rpage.last_modified = page.last_modified
+                            rpage.x_robots_tag = page.x_robots_tag
+                            rpage.redirect_chain = page.redirect_chain
+                            rpage.redirect_status = page.redirect_status
+                            return rpage
+                return page
         except httpx.TimeoutException:
             return Page(url=url, depth=depth, discovered_from=discovered_from,
                         error="timeout", is_html=False)
@@ -645,86 +755,6 @@ class Crawler:
             # 此时应中止整域扫描而不是继续重试（见 crawl() 的连续失败熔断）。
             return Page(url=url, depth=depth, discovered_from=discovered_from,
                         error=f"http_error: {type(exc).__name__}: {exc}", is_html=False)
-
-        # 304：内容没变。复用上一轮的解析结果，但**必须重新落 etag/时间戳**，
-        # 并标 not_modified=True —— 规则层据此知道「这次没重新检查过」，
-        # 不能把缓存当成「检查过且没问题」。增量扫描最容易出的错就在这里。
-        if resp.status_code == 304 and prior is not None:
-            self.not_modified_count += 1
-            cached = prior.model_copy(
-                update={
-                    "etag": resp.headers.get("etag") or prior.etag,
-                    "last_modified": resp.headers.get("last-modified") or prior.last_modified,
-                    # 304 也可能带回新的 X-Robots-Tag（CDN 改了屏蔽策略但内容没变）。
-                    # 头里没有就沿用上一轮的结论，别把它抹成 None——
-                    # None 在规则层的含义是「没拿到这个头」，不是「头里没写 noindex」。
-                    "x_robots_tag": _x_robots_tag(resp) or prior.x_robots_tag,
-                    "not_modified": True,
-                    "elapsed_ms": int((time.monotonic() - start) * 1000),
-                }
-            )
-            return cached
-
-        elapsed = int((time.monotonic() - start) * 1000)
-        if len(resp.content) > self.config.max_html_bytes:
-            return Page(url=url, status_code=resp.status_code, depth=depth,
-                        discovered_from=discovered_from, error="too_large", is_html=False)
-
-        content_type = resp.headers.get("content-type", "")
-        raw = resp.text if "text/" in content_type or "html" in content_type else ""
-
-        page = extract_page(
-            url=url,
-            raw_html=raw,
-            status_code=resp.status_code,
-            content_type=content_type,
-            final_url=str(resp.url),
-            depth=depth,
-            discovered_from=discovered_from,
-            elapsed_ms=elapsed,
-        )
-        page.etag = resp.headers.get("etag")
-        page.last_modified = resp.headers.get("last-modified")
-        # HTTP 层的两个事实，HTML 里一个字都看不到：
-        #   x_robots_tag —— 网关/CDN 上配的屏蔽，源码完全无痕；
-        #   redirect_chain —— follow_redirects=True 会把整条链吞掉，只剩 final_url，
-        #   而「跳了几跳」正是抓取预算损耗的直接证据。
-        page.x_robots_tag = _x_robots_tag(resp)
-        page.redirect_chain = _redirect_chain(resp)
-        page.redirect_status = _redirect_status(resp)
-
-        # JS 渲染：只在「静态 HTML 看起来是 SPA 空壳」时才做，不是每页都渲染。
-        # 实测依据：go.dev 静态 HTML 里几乎没有 <a>，不开渲染只抓到 1 个 URL。
-        if self.config.render_js and self._needs_render(page):
-            rendered, status = self._render(url)
-            page.render_status = status
-            if rendered:
-                rpage = extract_page(
-                    url=url,
-                    raw_html=rendered,
-                    status_code=page.status_code,
-                    content_type="text/html",
-                    final_url=page.final_url or str(resp.url),
-                    depth=depth,
-                    discovered_from=discovered_from,
-                    elapsed_ms=elapsed,
-                )
-                # 只有渲染后「链接或正文更丰富」才采纳，否则保留静态结果
-                if (
-                    rpage.internal_link_count > page.internal_link_count
-                    or rpage.word_count > page.word_count
-                ):
-                    rpage.render_status = status
-                    # 渲染结果是重新解析出来的 Page，没走过 _fetch 的那几行赋值。
-                    # 不补这一步，开了 --render-js 的页面会凭空丢掉响应头与
-                    # 重定向链——「开了增强能力反而少了两类结论」，最难发现。
-                    rpage.etag = page.etag
-                    rpage.last_modified = page.last_modified
-                    rpage.x_robots_tag = page.x_robots_tag
-                    rpage.redirect_chain = page.redirect_chain
-                    rpage.redirect_status = page.redirect_status
-                    return rpage
-        return page
 
     def _needs_render(self, page: Page) -> bool:
         """判断这个页面是否值得花一次浏览器渲染。
@@ -910,6 +940,20 @@ def _canonicalize(url: str) -> str:
     return urlunparse(
         (parsed.scheme, parsed.netloc, parsed.path.rstrip("/") or "/", "", "", "")
     )
+
+
+def _decode_html(content: bytes, resp: httpx.Response) -> str:
+    """按响应头里的 charset 解码；没声明就 utf-8，坏字节替换而不抛。
+
+    ⚠️ 不能再用 ``resp.text``：改成流式读取后响应体是我们自己拼的，
+    httpx 的 ``_content`` 一直是空的，``.text`` 会抛 ``ResponseNotRead``。
+    """
+    encoding = resp.charset_encoding or "utf-8"
+    try:
+        return content.decode(encoding, errors="replace")
+    except LookupError:
+        # 服务器声明了一个不认识的字符集（见过 x-user-defined）
+        return content.decode("utf-8", errors="replace")
 
 
 def _x_robots_tag(resp: httpx.Response) -> Optional[str]:

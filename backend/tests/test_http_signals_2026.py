@@ -166,3 +166,45 @@ def test_helpers_are_pure_and_obvious() -> None:
     assert _x_robots_tag(resp) == "noindex"
     assert _x_robots_tag(httpx.Response(200)) is None
     assert _redirect_chain(httpx.Response(200)) == []
+
+
+def test_oversized_html_is_cut_off_while_streaming() -> None:
+    """超过体积上限的 HTML 必须标 too_large，而不是先下完再判。
+
+    以前是 `client.get` → 整个响应进内存 → 再比 max_html_bytes。内链指向
+    500MB 的页面时，这道「防超大文件」的闸本身成了 OOM 入口。
+    """
+    body = b"<html><body>" + b"x" * 2000 + b"</body></html>"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/html"}, content=body)
+
+    c = Crawler(CrawlConfig(max_html_bytes=200, respect_robots=False, jitter=0.0))
+    c.client = httpx.Client(transport=httpx.MockTransport(handler))
+    try:
+        page = c._fetch("https://x.test/big", depth=0, discovered_from=None)
+    finally:
+        c.close()
+    assert page is not None
+    assert page.error == "too_large"
+    assert page.is_html is False
+
+
+def test_non_html_body_is_not_downloaded_or_judged_too_large() -> None:
+    """PDF/图片不参与解析，不该被当「超大 HTML」，也不该读正文。"""
+    pdf = b"%PDF-1.7\n" + b"0" * 5000
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, headers={"content-type": "application/pdf"}, content=pdf
+        )
+
+    c = Crawler(CrawlConfig(max_html_bytes=200, respect_robots=False, jitter=0.0))
+    c.client = httpx.Client(transport=httpx.MockTransport(handler))
+    try:
+        page = c._fetch("https://x.test/a.pdf", depth=0, discovered_from=None)
+    finally:
+        c.close()
+    assert page is not None
+    assert page.error is None
+    assert page.is_html is False
