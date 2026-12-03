@@ -26,6 +26,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 README_ZH = ROOT / "README.md"
 README_EN = ROOT / "README.en.md"
+MANUAL = ROOT / "SEO-Claw-产品手册.md"
 
 pytestmark = pytest.mark.skipif(
     not (README_ZH.exists() and README_EN.exists()),
@@ -117,18 +118,20 @@ def test_language_link_points_home() -> None:
     assert re.search(r"\[[^\]]+\]\(README\.md\)", _en()), "英文 README 没有指回中文版的链接"
 
 
-def test_rule_count_table_matches_registry() -> None:
-    """README 里那张「包 / 条数（页面级 / 站点级）」表必须等于注册表实况。
+#: 「包 / 条数（页面级 / 站点级）」表格行。README 与产品手册共用同一种写法：
+#: ``| 🟢 `base` | 通用 | **29**（18 / 11） | 默认加载 |``
+_PACK_ROW = re.compile(
+    r"\|\s*[^|\n]*`(base|google|baidu|cnh_eco|geo)`[^|\n]*\|[^|\n]*\|"
+    r"\s*\*\*(\d+)\*\*（(\d+)\s*/\s*(\d+)）"
+)
 
-    为什么单独立一条：规则数是这个项目**最容易被说过头**的数字，而它同时
-    出现在 README 徽标区、规则覆盖表、`--market` 示例注释、产品手册四处。
-    写四处就一定会分叉，且分叉之后没人知道该信哪个——用户 `seoclaw rules`
-    数一遍就发现对不上。
 
-    口径按**规则所在的包**统计，不是按 ``Rule.market``：``geo`` 包的规则
-    market 字段是默认的 ``base``（``Market`` 枚举里没有 geo 这个值），靠
-    「包」与加载方式隔离。按 market 统计会把 geo 的 4 条算进 base，
-    得出 22 页面对 18 的假分叉——这个坑第一次写这条用例时就踩了。
+def _registry_counts() -> dict[str, list[int]]:
+    """按**规则所在的包**统计 [页面级, 站点级]。
+
+    ⚠️ 不能按 ``Rule.market``：``geo`` 包的规则 market 字段是默认的 ``base``
+    （``Market`` 枚举里没有 geo 这个值），靠「包」与加载方式隔离。
+    按 market 统计会把 geo 的 4 条算进 base，得出 18 页面对 22 的假分叉。
     """
     from seoclaw.audit.engine import _registry_with_extras
     from seoclaw.models import Scope
@@ -140,24 +143,74 @@ def test_rule_count_table_matches_registry() -> None:
         pack = module.split(".rules.", 1)[1].split(".", 1)[0]
         slot = actual.setdefault(pack, [0, 0])
         slot[0 if rule.scope is Scope.PAGE else 1] += 1
+    return actual
 
-    text = _zh()
-    rows = re.findall(
-        r"\|\s*[^|\n]*`(base|google|baidu|cnh_eco|geo)`[^|\n]*\|[^|\n]*\|"
-        r"\s*\*\*(\d+)\*\*（(\d+)\s*/\s*(\d+)）",
-        text,
+
+def _assert_pack_table(text: str, actual: dict[str, list[int]], label: str) -> None:
+    rows = _PACK_ROW.findall(text)
+    assert len(rows) == 5, (
+        f"{label} 的规则表应有 5 个包，实际解析到 {len(rows)} 行（表结构改了？）"
     )
-    assert len(rows) == 5, f"规则表应有 5 个包，实际解析到 {len(rows)} 行（表结构改了？）"
     for pack, total, page, site in rows:
         assert [int(page), int(site)] == actual.get(pack, [0, 0]), (
-            f"README 写 {pack} 为 {page} 页面级 / {site} 站点级，"
+            f"{label} 写 {pack} 为 {page} 页面级 / {site} 站点级，"
             f"注册表实况是 {actual.get(pack, [0, 0])}"
         )
-        assert int(total) == int(page) + int(site), (
-            f"{pack} 的合计 {total} != {page}+{site}"
-        )
+        assert int(total) == int(page) + int(site), f"{label}：{pack} 的合计 {total} != {page}+{site}"
+
+
+def test_rule_count_table_matches_registry() -> None:
+    """README 里那张「包 / 条数」表必须等于注册表实况。
+
+    为什么单独立一条：规则数是这个项目**最容易被说过头**的数字，而它同时
+    出现在 README 徽标区、规则覆盖表、`--market` 示例注释、产品手册四处。
+    写四处就一定会分叉，且分叉之后没人知道该信哪个——用户 `seoclaw rules`
+    数一遍就发现对不上。产品手册那份由下面一条用例单独钉。
+    """
+    actual = _registry_counts()
+    text = _zh()
+    _assert_pack_table(text, actual, "README")
 
     claimed_total = int(re.search(r"规则库共 (\d+) 条", text).group(1))  # type: ignore[union-attr]
     assert claimed_total == sum(v[0] + v[1] for v in actual.values()), (
         f"README 说共 {claimed_total} 条，注册表实数 {sum(v[0] + v[1] for v in actual.values())}"
+    )
+
+
+@pytest.mark.skipif(
+    not MANUAL.exists(), reason="仓库根目录没有产品手册（非源码检出环境）"
+)
+def test_product_manual_matches_registry() -> None:
+    """产品手册的规则数与规则表同样钉到注册表。
+
+    这份文档曾经停在「11 条规则」——代码到了 43 条它还在 11，价格、表数、
+    导出格式也全是另一套。文档一旦没人核，就会变成一份**看起来权威的错资料**，
+    比没有更糟。所以把它纳入与 README 同一张回归网，而不是靠下次再人肉发现。
+    """
+    text = MANUAL.read_text(encoding="utf-8")
+    actual = _registry_counts()
+    _assert_pack_table(text, actual, "产品手册")
+
+    found = re.search(r"规则引擎（(\d+) 条", text)
+    assert found, "产品手册里没有「规则引擎（N 条」这句，改了写法请同步改这条测试"
+    assert int(found.group(1)) == sum(v[0] + v[1] for v in actual.values()), (
+        f"产品手册说 {found.group(1)} 条，注册表实数 {sum(v[0] + v[1] for v in actual.values())}"
+    )
+
+
+def test_api_version_matches_pyproject() -> None:
+    """对外报的版本号（/docs、/openapi.json）必须与 pyproject 一致。
+
+    这三处曾经各说各话：``pyproject`` 与 ``seoclaw.__version__`` 是 0.2.0，
+    而 ``FastAPI(version="0.1.0")`` 把 0.1.0 写死在里面。用户按手册对版本
+    会对不上，而且这种漂移没有任何报错——只有人去看 /docs 才会发现。
+    """
+    from seoclaw import __version__
+    from seoclaw.main import app
+
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    declared = re.search(r'^version = "([^"]+)"', text, re.M)
+    assert declared, "pyproject 里没有 version 字段"
+    assert app.version == __version__ == declared.group(1), (
+        f"版本号不一致：/docs={app.version}，包={__version__}，pyproject={declared.group(1)}"
     )

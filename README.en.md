@@ -5,7 +5,7 @@
 **Evidence-based site SEO audit — it would rather miss a finding than invent one**
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/tests-796%20✓-2EA44F?logo=pytest&logoColor=white)](#-development--testing)
+[![Tests](https://img.shields.io/badge/tests-798%20✓-2EA44F?logo=pytest&logoColor=white)](#-development--testing)
 [![Coverage](https://img.shields.io/badge/coverage-81.4%25-2EA44F)](#-development--testing)
 [![License](https://img.shields.io/badge/license-MIT-FF9900)](#-license)
 [![Code style](https://img.shields.io/badge/style-audit%20grade-black)](./DESIGN.md)
@@ -377,7 +377,7 @@ pip install -e ".[api,dev]"
 pytest backend/tests -q
 ```
 
-- ✅ **796 tests** # 796 tests, all green locally; 1 module-level skip
+- ✅ **798 tests** # 798 tests, all green locally; 1 module-level skip
   (`test_mcp_server.py`, 3 cases) when the optional `mcp` extra is not installed
 - 📊 Coverage 81.4% (two local `pytest --cov` runs: 81.42% / 81.47%; CI gate
   78%, 3.4 points of headroom). Repeated runs drift within a tenth of a point —

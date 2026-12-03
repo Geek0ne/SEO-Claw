@@ -83,3 +83,6 @@ reports/*
 # 批量脚本生成的一次性站点清单
 tools/fp_sites_*.txt
 tools/run_fp_*.sh
+
+# WorkBuddy 工作区数据（记忆、会话缓存），不进仓库
+.workbuddy/

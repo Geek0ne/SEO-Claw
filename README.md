@@ -5,7 +5,7 @@
 **基于正面证据的站点 SEO 审计工具 —— 宁可漏报，不报假问题**
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/tests-796%20✓-2EA44F?logo=pytest&logoColor=white)](#-开发与测试)
+[![Tests](https://img.shields.io/badge/tests-798%20✓-2EA44F?logo=pytest&logoColor=white)](#-开发与测试)
 [![Coverage](https://img.shields.io/badge/coverage-81.4%25-2EA44F)](#-开发与测试)
 [![License](https://img.shields.io/badge/license-MIT-FF9900)](#-license)
 [![Code style](https://img.shields.io/badge/style-audit%20grade-black)](./DESIGN.md)
@@ -312,7 +312,7 @@ backend/seoclaw/
 └── 🧰 mcp_server.py    MCP Server（3 个只读工具）
 ```
 
-**约 20,200 行实现代码 · 约 12,700 行测试代码 · 796 个测试（实跑全绿；行数按 `backend/seoclaw` 与 `backend/tests` 下的 `.py` 统计）。**
+**约 20,200 行实现代码 · 约 12,700 行测试代码 · 798 个测试（实跑全绿；行数按 `backend/seoclaw` 与 `backend/tests` 下的 `.py` 统计）。**
 
 ### 🗄️ 数据库
 
@@ -336,7 +336,7 @@ pip install -e ".[api,dev]"
 pytest backend/tests -q
 ```
 
-- ✅ **796 个测试**：本机全绿；未安装可选依赖 `mcp` 时
+- ✅ **798 个测试**：本机全绿；未安装可选依赖 `mcp` 时
   `test_mcp_server.py` 整模块跳过（pytest 计 1 条 skip，内含 3 条用例）
 - 📊 覆盖率 81.4%（本机 `pytest --cov` 两次实测 81.42% / 81.47%，CI 门禁 78%，余量 3.4 个点）。
   同一份代码连跑会在小数点后一位内微漂，漂的是 `db/session.py` 里的 `create_all`
