@@ -646,9 +646,7 @@ class OrphanPage(Rule):
         ]
         orphans = []
         for p in candidates:
-            inbound = ctx.inbound_links.get(p.url, 0) + ctx.inbound_links.get(
-                p.final_url or p.url, 0
-            )
+            inbound = ctx.inbound_for(p)
             if inbound == 0:
                 orphans.append(p.url)
         if orphans:
@@ -796,9 +794,7 @@ class Soft404(Rule):
 
         path = (page.url or "").lower()
         # 入链数在 ctx 上（build_context 算的），不是 site_facts
-        inbound = ctx.inbound_links.get(page.url, 0) + ctx.inbound_links.get(
-            page.final_url or page.url, 0
-        )
+        inbound = ctx.inbound_for(page)
 
         # ── 区分「真软 404」与「正常的短索引页」 ──
         # 判据：目录/索引页会挂大量出链（供用户跳转），且往往被很多页面链接；

@@ -53,6 +53,20 @@ class RuleContext:
         """抓取覆盖率。0~1。"""
         return min(1.0, self.crawled / max(self.discovered, 1))
 
+    def inbound_for(self, page: Page) -> int:
+        """该页的入链数。
+
+        key 两侧都走 ``normalize_url``（见 ``build_context`` 里的注释）。
+        ``url`` 与 ``final_url`` 都查一次：页面被重定向到规范地址时，
+        链接可能记在任一形态上，取并集才不会漏计。
+        """
+        from ..util import normalize_url
+
+        keys = {normalize_url(page.url)}
+        if page.final_url:
+            keys.add(normalize_url(page.final_url))
+        return sum(self.inbound_links.get(k, 0) for k in keys)
+
     def has_enough_data(self, min_coverage: float = 0.5, min_pages: int = 20) -> bool:
         """数据是否足够支撑「全局性缺失」类结论。
 
@@ -204,6 +218,19 @@ class RuleRegistry:
         return [r for r in self._site_rules if r.market in allowed]
 
 
+def _crawled_ok(pages: list[Page], site_facts: dict[str, Any]) -> int:
+    """用于覆盖率分母的「已覆盖页数」：优先取爬虫统计的成功页数。
+
+    ⚠️ 不能写 ``site_facts.get("pages_ok") or len(pages)``：全站 0 页成功时
+    ``pages_ok == 0`` 会被 ``or`` 当成「没有这个键」，回退到 len(pages)，
+    于是「一页没抓到」又变成 100% 覆盖。0 是**有效值**，必须显式判断。
+    """
+    ok = site_facts.get("pages_ok")
+    if isinstance(ok, int) and not isinstance(ok, bool):
+        return max(ok, 0)
+    return len(pages)
+
+
 def build_context(
     domain: str,
     pages: list[Page],
@@ -243,7 +270,12 @@ def build_context(
             meta_index[p.meta_description].append(p.url)
         for link in p.links:
             if link.kind.value == "internal":
-                inbound[link.href] += 1
+                # ⚠️ key 必须归一化。用原始 href 当 key、规则侧用 page.url 查，
+                # 在 www 与裸域混用、链接带 utm 时会**系统性漏计**：
+                # 实测 A=example.com/a，B 里写 www.example.com/a，
+                # inbound_links 里躺着 {'https://www.example.com/a'}，
+                # 查 A 得 0 → orphan.page 报一条 HIGH 的假问题。
+                inbound[normalize_url(link.href)] += 1
 
     site_facts = site_facts or {}
     return RuleContext(
@@ -255,7 +287,13 @@ def build_context(
         inbound_links=dict(inbound),
         pages_by_url=by_url,
         site_facts=site_facts,
-        crawled=len(pages),
+        # ⚠️ 分子只数**抓成功**的页。失败页（429/403/超时）也躺在 pages 里，
+        # 但它们一行内容都没有——算进分子就是「抓到了」。CLI 侧早已这么数
+        # （cli.py 的 pages_ok），这里不跟上就会出现「100 页里 60 页失败，
+        # 覆盖率仍报 100%」，站点级规则照常开口——恰是「覆盖率不足必须沉默」
+        # 的反面。没有 pages_ok 的调用方（单测直接喂 pages）回退到 len(pages)，
+        # 保持旧行为。
+        crawled=_crawled_ok(pages, site_facts),
         discovered=int(site_facts.get("discovered_count") or len(pages) or 1),
         hit_page_limit=bool(site_facts.get("hit_page_limit")),
     )
