@@ -180,6 +180,33 @@ def _domain_of(url: str) -> str:
     return domain_of(url)
 
 
+class ScanRejected(ValueError):
+    """目标未通过安全闸。消息可直接回给用户（不涉及内部细节）。"""
+
+
+def validate_target(url: str) -> None:
+    """扫描入口的唯一安全闸：黑名单 + SSRF（协议/端口/字面 IP/DNS 解析）。
+
+    ⚠️ 为什么收口在这里而不是每个端点各写一遍：
+    ``POST /sites/{id}/scan``、``PUT /schedule``（定时复扫会带着 URL 长期跑）、
+    MCP 的 ``seo_audit_url`` 三条路都最终走到 ``run_scan``。逐个端点加，
+    以后新增一个入口忘了加就是**静默越权**；加在入口处只有一处需要维护。
+
+    守卫能力与残余风险见 ``web/guard.py`` 的模块注释（DNS rebinding 与
+    重定向跳内网仍未堵死，上公网必须配 egress 网络策略）。
+    """
+    from urllib.parse import urlparse
+
+    from ..web.guard import BlockedTarget, check_denied, resolve_and_check
+
+    host = (urlparse(url).hostname or "").lower()
+    try:
+        check_denied(host)
+        resolve_and_check(url)
+    except BlockedTarget as exc:
+        raise ScanRejected(str(exc)) from None
+
+
 async def run_scan(
     session: Any,
     *,
@@ -199,6 +226,9 @@ async def run_scan(
     ``markets`` 可混入实验规则包名（目前只有 ``geo``）：包名会被拆出来
     经 ``extra_rule_packages`` 显式加载，不参与 Market 过滤。
     """
+    # 安全闸放在最前面：先于建 job、先于任何抓取。
+    validate_target(url)
+
     known = {m.value for m in Market}
     extra_packs = [m for m in markets if m not in known]
     markets = [m for m in markets if m in known] or ["base"]

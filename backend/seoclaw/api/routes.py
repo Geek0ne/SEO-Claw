@@ -62,7 +62,8 @@ from .schemas import (
     MAX_RANK_ROWS_PER_REQUEST,
     MAX_SERP_CAPTURES_PER_REQUEST,
 )
-from .scan_service import run_scan
+from . import scan_service
+from .scan_service import ScanRejected, run_scan
 
 router = APIRouter(prefix="/api/v1")
 
@@ -215,19 +216,24 @@ async def scan(site_id: int, body: ScanRequest, uow=Depends(get_uow)) -> dict:
             detail="incremental=true 需要同时提供 checkpoint_dir（上一轮快照所在目录）。"
             "没有基准时不会发出任何条件请求，只会退化成一次全量扫描。",
         )
-    summary = await run_scan(
-        uow.session,
-        site_id=site_id,
-        url=url,
-        markets=markets,
-        max_pages=body.max_pages,
-        max_depth=body.max_depth,
-        per_domain_rps=body.per_domain_rps,
-        incremental=body.incremental,
-        checkpoint_dir=body.checkpoint_dir,
-        respect_robots=body.respect_robots,
-        render_js=body.render_js,
-    )
+    try:
+        summary = await run_scan(
+            uow.session,
+            site_id=site_id,
+            url=url,
+            markets=markets,
+            max_pages=body.max_pages,
+            max_depth=body.max_depth,
+            per_domain_rps=body.per_domain_rps,
+            incremental=body.incremental,
+            checkpoint_dir=body.checkpoint_dir,
+            respect_robots=body.respect_robots,
+            render_js=body.render_js,
+        )
+    except ScanRejected as exc:
+        # 目标不合法 → 400，不是 500。用户填了内网地址时该看到「拒绝」，
+        # 而不是一坨堆栈。
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     return summary
 
 
@@ -284,6 +290,12 @@ async def put_schedule(
         for mk in params["markets"]:
             if mk not in ("base", "google", "baidu", "cnh_eco", "geo"):
                 raise HTTPException(400, f"未知的规则包：{mk}")
+        # ⚠️ 提交时就要校验目标。定时复扫的 URL 会被**长期**保存并周期执行，
+        # 等到第一次跑才拒绝，等于把一个内网探测请求排进了队列。
+        try:
+            scan_service.validate_target(params["url"])
+        except ScanRejected as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
         updated = await uow.sites.set_schedule(
             site_id, interval_s=body.interval_s, params=params
         )

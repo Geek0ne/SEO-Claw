@@ -1387,3 +1387,46 @@ def test_job_list_exposes_health_score(client):
     jobs = client.get(f"/api/v1/sites/{site['id']}/jobs").json()
     assert jobs, "扫描历史为空"
     assert jobs[0]["health_score"] is not None, "job 没带分数，前端只能显示 —"
+
+
+def test_scan_rejects_loopback_target(client):
+    """⚠️ 扫描入口必须挡住内网地址。
+
+    这个工具的本职就是「你给网址，服务端去访问」。缺了这道闸，任何人
+    都能拿它当跳板打内网/云元数据。守卫收口在 `run_scan`，所以 API、
+    定时复扫、MCP 三条路共用同一道。
+    """
+    site = client.post("/api/v1/sites", json={"domain": client.domain}).json()
+    r = client.post(
+        f"/api/v1/sites/{site['id']}/scan", json={"url": "http://127.0.0.1:8000/"}
+    )
+    assert r.status_code == 400, r.text
+    assert "回环" in r.json()["detail"] or "拒绝" in r.json()["detail"]
+
+
+def test_scan_rejects_cloud_metadata_target(client):
+    """云元数据地址必须硬拒（即使 DNS 层面拦住了内网，它是独立的一道）。"""
+    site = client.post("/api/v1/sites", json={"domain": client.domain}).json()
+    r = client.post(
+        f"/api/v1/sites/{site['id']}/scan",
+        json={"url": "http://169.254.169.254/latest/meta-data/"},
+    )
+    assert r.status_code == 400, r.text
+
+
+def test_schedule_rejects_private_target_at_write_time(client):
+    """定时复扫的 URL 会被长期保存并周期执行，必须在**提交时**就拒。
+
+    否则等于把一条内网探测请求排进队列：用户看不出异常，服务器每隔一小时
+    去打一次内网。
+    """
+    site = client.post("/api/v1/sites", json={"domain": client.domain}).json()
+    r = client.put(
+        f"/api/v1/sites/{site['id']}/schedule",
+        json={"interval_s": 3600, "url": "http://10.0.0.1/"},
+    )
+    assert r.status_code == 400, r.text
+
+    # 被拒之后不能留下半开状态
+    got = client.get(f"/api/v1/sites/{site['id']}/schedule").json()
+    assert got["interval_s"] is None, "非法 URL 被拒后仍开启了托管复扫"
