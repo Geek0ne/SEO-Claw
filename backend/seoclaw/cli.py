@@ -99,6 +99,8 @@ def _persist_scan(
     markets,
     discovered: int,
     elapsed: float,
+    health_score: float | None = None,
+    score_breakdown: dict | None = None,
 ) -> dict:
     """把扫描结果写进库，返回落库摘要。
 
@@ -130,6 +132,8 @@ def _persist_scan(
                     issues=issues,
                     url_count=discovered,
                     elapsed=elapsed,
+                    health_score=health_score,
+                    score_breakdown=score_breakdown,
                 )
                 # 关键词扩展 + 聚类（纯离线，见 app/keywords/）。
                 # 单独 try：关键词算不出来不该让页面/问题落库一起回滚。
@@ -317,6 +321,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 markets=markets,
                 discovered=discovered,
                 elapsed=time.monotonic() - started,
+                health_score=health,
+                score_breakdown=breakdown,
             )
             print(
                 f"→ 已落库：site #{info['site_id']} · job #{info['job_id']} · "

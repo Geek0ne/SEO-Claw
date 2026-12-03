@@ -375,6 +375,13 @@ class Crawler:
                     continue
                 if p.etag or p.last_modified:
                     self.prior[p.url] = p
+            # ⚠️ 增量模式本轮产出的是**完整快照**（每个 URL 都会重新请求一次），
+            # 不是对上一轮日志的续写。而 `_load_pages` 会把 `_pages_persisted`
+            # 设成旧页数 N，`_save_checkpoint` 的 `pending = pages[N:]` 在本轮
+            # 页数 ≤N 时恒为空 → 新 etag **永远写不进 pages.jsonl**，
+            # 下一轮仍拿旧 etag 发请求、服务器仍回 200，增量静默失效。
+            # 所以这里把日志截断并归零偏移。
+            self._reset_pages_log(domain)
 
         sitemap_urls = self._discover_sitemap(origin)
 
@@ -795,6 +802,25 @@ class Crawler:
             "frontier": [tuple(x) for x in (data.get("frontier") or [])],
             "pages": pages,
         }
+
+    def _reset_pages_log(self, domain: str) -> None:
+        """清空 pages.jsonl 并把写入偏移归零（仅增量模式调用）。
+
+        为什么必须 truncate 而不是「接着追加」：增量轮的 pages 是本轮全量
+        结果，旧内容留着只会让同一个 URL 在文件里出现多条，读回时前者覆盖
+        后者还是后者覆盖前者取决于顺序——两种都可能让 etag 退化。
+        """
+        self._pages_persisted = 0
+        ppath = self._pages_path(domain)
+        if not ppath:
+            return
+        try:
+            with ppath.open("w", encoding="utf-8"):
+                pass
+        except OSError:
+            # 清不掉就保持原偏移与文件：宁可这轮不落盘，也不写出一份
+            # 新旧混杂的日志。
+            pass
 
     def _pages_path(self, domain: str) -> Optional[Path]:
         """已解析页面的追加日志（JSONL）。与 .visited 分开，原因见 _save_checkpoint。"""

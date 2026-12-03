@@ -105,6 +105,11 @@ def build_server() -> "MCPServer":
                     markets=["base"],
                     max_pages=max_pages,
                 )
+                # ⚠️ run_scan 自己不提交（见 tasks.py 的同一句注释）。
+                # 不 commit 的话，返回给模型的报告是对的（更有迷惑性），
+                # 但 site/job/pages/issues 随会话关闭全部回滚，
+                # seo_list_sites 里看不到刚扫的站。
+                await session.commit()
                 summary = await build_summary(_uow(session), site.id)
                 return {"ok": True, **summary}
         except Exception as exc:  # noqa: BLE001

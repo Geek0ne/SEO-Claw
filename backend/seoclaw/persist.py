@@ -120,6 +120,8 @@ async def persist_scan(
     issues: list[Issue],
     url_count: int = 0,
     elapsed: float = 0.0,  # 目前不落库：crawl_jobs 无该列，见下方 finish_job 注释
+    health_score: float | None = None,
+    score_breakdown: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """把一次扫描结果写进库。返回 ``{job_id, pages_written, issues_written}``。
 
@@ -134,13 +136,25 @@ async def persist_scan(
         row = await repo.upsert_page(session, site_id, p.url, **page_to_row(p))
         page_ids[p.url] = row.page.id
 
-    saved = await repo.save_issues(
+    # ⚠️ 必须走 sync 而不是 save_issues：后者是无条件 INSERT，同一个站每重扫
+    # 一次就多一整套重复行，且用户标过「已修」的行原样留着——「已修」按钮
+    # 等于只能用一次。API 侧早已改成 sync（scan_service.py），CLI 这条路径
+    # 一直漏着，同一个站用 CLI 扫两遍就能在 Web 上看到双份问题。
+    ok = [p for p in pages if p.status_code == 200 and not p.error]
+    sync_stats = await repo.sync_issues_for_scan(
         session,
         site_id,
-        (issue_to_row(i, job_id=job.id, page_id=page_ids.get(i.url or "")) for i in issues),
+        job_id=job.id,
+        issues=(
+            issue_to_row(i, job_id=job.id, page_id=page_ids.get(i.url or ""))
+            for i in issues
+        ),
+        # 本轮真正重新检查过的页面。304 页没重跑规则，不能算「扫过且没问题」，
+        # 否则增量扫描会凭空把旧问题标成已修复（与 scan_service 同口径）。
+        scoped_urls={p.url for p in ok if not p.not_modified},
     )
 
-    ok_pages = sum(1 for p in pages if p.status_code == 200 and not p.error)
+    ok_pages = len(ok)
     # ⚠️ crawl_jobs 表**没有** elapsed_seconds 列（只有 url_count /
     # pages_crawled / error / started_at / finished_at）。我第一版写了
     # `elapsed_seconds=`，而 ORM 的 finish 会把它当列名 → 运行即 TypeError。
@@ -151,12 +165,20 @@ async def persist_scan(
         status=JobStatus.SUCCEEDED,
         url_count=url_count,
         pages_crawled=ok_pages,
+        # ⚠️ 分数必须跟着这一轮 job 存。CLI 侧早就算出来了，只是没传进来；
+        # 结果 Web 上 CLI 扫的站在「扫描历史」里分数恒为 null，看起来像
+        # 「一页都没抓到」。分数是历史事实，不能事后拿 issues 重算。
+        health_score=health_score,
+        score_breakdown=score_breakdown,
     )
     return {
         "job_id": job.id,
         "site_id": site_id,
         "pages_written": len(pages),
-        "issues_written": len(saved),
+        # 新增 + 认领（重扫时更新已有行）都算「写进去的问题数」；
+        # 自动收尾数单独给，排障增量扫描时第一个要看的就是它。
+        "issues_written": int(sync_stats.get("created", 0)) + int(sync_stats.get("updated", 0)),
+        "issue_sync": sync_stats,
         "pages_ok": ok_pages,
     }
 

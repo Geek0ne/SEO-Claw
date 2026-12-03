@@ -603,3 +603,56 @@ def test_cli_import_reads_stdin(tmp_path, capsys):
         await sess_mod.dispose_engine()
 
     asyncio.run(_cleanup())
+
+
+def test_rescan_does_not_duplicate_issues(acall, session):
+    """⚠️ CLI 落库走的是 sync，不是无条件 INSERT。
+
+    `save_issues` 的注释自己写着「只用于首次落库，重复扫描请走
+    sync_issues_for_scan」——API 侧早改了，CLI 侧一直漏着。同一个站用
+    CLI 扫两遍，Web 上就能看到双份问题，且用户标过的「已修」被新行盖住。
+    """
+    from seoclaw.persist import get_or_create_site, persist_scan
+    from seoclaw.db import models as m
+
+    async def _run():
+        site_id = await get_or_create_site(session, "https://demo.test/a")
+        await persist_scan(session, site_id=site_id, pages=_pages(), issues=_issues())
+        return await persist_scan(
+            session, site_id=site_id, pages=_pages(), issues=_issues()
+        )
+
+    info = acall(_run())
+    acall(session.commit())
+
+    n_issues = acall(_run_count(session, m.Issue))
+    assert n_issues == 2, f"重扫把问题插重了：{n_issues} 行（应为 2）"
+    assert info["issue_sync"]["created"] == 0, "第二轮不应再新增行"
+
+
+def test_job_keeps_health_score(acall, session):
+    """CLI 扫出来的分数必须跟着 job 落库。
+
+    以前 `persist_scan` 不透传 health_score / score_breakdown：分数在 CLI 里
+    算完就丢了，Web 的「扫描历史」里那列恒为 null——看起来像一页都没抓到。
+    """
+    from seoclaw.db import models as m
+    from seoclaw.persist import get_or_create_site, persist_scan
+
+    async def _run():
+        site_id = await get_or_create_site(session, "https://demo.test/a")
+        return await persist_scan(
+            session,
+            site_id=site_id,
+            pages=_pages(),
+            issues=_issues(),
+            health_score=88.5,
+            score_breakdown={"content": 90, "crawlability": 87},
+        )
+
+    info = acall(_run())
+    acall(session.commit())
+
+    job = acall(session.get(m.CrawlJob, info["job_id"]))
+    assert job.health_score == 88.5
+    assert job.score_breakdown == {"content": 90, "crawlability": 87}

@@ -243,3 +243,59 @@ def test_incremental_sends_conditional_request_and_skips_rescan(tmp_path):
     # 规则层：全站零变化时页面级规则被跳过，但读 site_facts 的仍要跑
     issues, _ = run_audit(pages2, "x.test", [Market.BASE, Market.GOOGLE], incremental=True)
     assert not codes(issues, "lang.missing"), "全站未变时应跳过页面级规则"
+
+
+def test_incremental_rewrites_pages_log_with_new_etag(tmp_path):
+    """增量轮必须把**新的 etag** 落盘，且日志是完整快照而非新旧混杂。
+
+    ⚠️ 旧实现：`_load_checkpoint` 把 `_pages_persisted` 设成旧页数 N，
+    而增量轮不预填旧页、pages 从 0 开始 → `pending = pages[N:]` 恒为空切片
+    → 变更页的新 etag 永远写不进 pages.jsonl。下一轮仍拿旧 etag 请求，
+    服务器仍回 200，**增量静默退化成全量**，而终端只会说「条件请求 N 次」。
+    """
+    import json
+
+    import httpx
+
+    from seoclaw.crawler import CrawlConfig, Crawler
+
+    state = {"etag": '"v1"', "body": "First Version"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=html(state["body"], lang="").encode(),
+            headers={
+                "content-type": "text/html; charset=utf-8",
+                "etag": state["etag"],
+            },
+        )
+
+    cfg = CrawlConfig(
+        max_pages=1, per_domain_rps=100.0, total_rps=100.0, respect_robots=False
+    )
+
+    def run(incremental: bool):
+        c = Crawler(cfg, checkpoint_dir=tmp_path)
+        c.client = httpx.Client(transport=httpx.MockTransport(handler))
+        c.incremental = incremental
+        try:
+            return c.crawl("https://x.test/")
+        finally:
+            c.close()
+
+    run(False)
+    log = tmp_path / "x.test.visited.pages.jsonl"
+    assert len([ln for ln in log.read_text(encoding="utf-8").splitlines() if ln.strip()]) == 1
+
+    state.update(etag='"v2"', body="Second Version")
+    run(True)
+
+    rows = [
+        json.loads(ln)
+        for ln in log.read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    assert len(rows) == 1, f"增量轮应是完整快照，实际 {len(rows)} 行（新旧混杂）"
+    assert rows[0]["etag"] == '"v2"', "新 etag 没落盘 → 下一轮还会全量重传"
+    assert rows[0]["title"] == "Second Version", "页面内容也应是本轮的新结果"
