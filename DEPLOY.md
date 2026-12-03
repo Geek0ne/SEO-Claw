@@ -238,7 +238,7 @@ docker compose up -d --build      # --build 不能省：镜像里是构建时的
 ./tools/guard_smoke.sh                    # 四道闸真容器验收
 docker compose up -d                      # 起服务
 docker compose logs -f                    # 看日志
-pytest backend/tests -q                   # 624 个测试
-python -m seoclaw.cli rules               # 规则清单（默认注册表 39 条）
+pytest backend/tests -q                   # 833 个测试
+python -m seoclaw.cli rules               # 规则清单（默认注册表 52 条）
 python -m seoclaw.cli --version           # 版本号
 ```

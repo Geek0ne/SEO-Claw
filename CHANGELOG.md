@@ -4,6 +4,72 @@
 
 ## [未发布]
 
+### 修复（审计口径：两处会直接把「没问题」报成「有问题」）
+- **入链 key 未归一化**：`build_context` 用原始 `href` 当 key，规则侧用 `p.url`
+  查。www 与裸域混用、链接带 utm 时，入链被记在永远查不到的 key 上。
+  实测 A=`example.com/a`、B 里写 `www.example.com/a` → 查 A 得 0 →
+  `orphan.page` 报一条 HIGH 假问题。两侧统一 `normalize_url`，新增
+  `RuleContext.inbound_for()` 同时查 url 与 final_url。
+- **覆盖率分子含失败页**：`crawled=len(pages)` 把 429/403/超时也当「已覆盖」，
+  100 页里 60 页失败仍报 100% → 站点级规则照常开口。改为优先取
+  `site_facts["pages_ok"]`，并显式处理 0（`pages_ok or len(pages)` 会把
+  「一页没抓到」变回 100%，这个坑写进注释与用例）。
+
+### 修复（落库链路：三处静默失真）
+- **增量扫描的新 etag 永不落盘**：增量轮不预填旧页、偏移却设成旧页数，
+  `pages[N:]` 恒为空 → 下一轮仍拿旧 etag、服务器仍回 200，增量静默退化成
+  全量。改为开跑时截断日志并归零偏移（本轮是完整快照）。用例已验证
+  「去掉修复即失败」。
+- **CLI `--db` 每扫一次多一整套重复行**：走的是 `save_issues`（注释自己写着
+  「只用于首次，重扫请走 sync」）。改为 `sync_issues_for_scan`，并按 API 侧
+  同口径传 `scoped_urls`（排除 304 页，否则增量轮会把旧问题标成已修复）。
+- **CLI 分数被丢弃 / MCP 不提交**：`persist_scan` 不透传
+  `health_score/score_breakdown` → Web「扫描历史」恒为 null；MCP
+  `seo_audit_url` 不 commit → 报告正确但数据全回滚。都已补上。
+
+### 修复（查询与界面：三处静默失真）
+- **排名窗口按行数截断**：`limit(days*1000)` 不是日期过滤，1200 URL 的站
+  30 天 36000 行、上限 30000 → 最旧数据无提示丢失。改为 `WHERE date >= cutoff`，
+  上限只作内存保险。
+- **前端状态筛选被丢**：`GET /issues` 签名缺 `status`，FastAPI 静默丢弃，
+  选「已修复」仍看到全部。
+- **`JobOut` 没有 `health_score`**：扫描历史分数列恒为「—」。
+
+### 安全与资源
+- **SSRF 守卫收口到 `run_scan`**：此前只接在 Web quick-scan 与归属验证，
+  `POST /scan` 的 url、`PUT /schedule` 长期保存的 url 都直接进扫描。
+  API / 调度 / MCP 现在共用一道；调度在**写入时**校验，不留半开状态。
+- **抓取改流式**：原来的 `client.get` 先把整个响应读进内存、再判
+  `max_html_bytes`——「防超大文件」的闸本身是 OOM 入口。改为
+  `stream + iter_bytes` 超限即断；非 HTML 资源一个字节都不读；
+  og:image 的 GET 回退只取状态码。
+
+### 新增（6 条收录信号规则，50 → 56）
+- `canonical.multiple`（HIGH）：一页多个不同 canonical，两个都不被采信。
+  同一地址重复输出不算（已去重）。
+- `canonical.not_terminal`（MEDIUM）：canonical 指向会跳转、或自己又
+  canonical 到别处的地址。
+- `redirect.meta_refresh`（MEDIUM）：meta refresh 伪跳转；定时刷新本页不报。
+- `noindex.non_html`（INFO）：PDF 等资源带 `X-Robots-Tag: noindex`。
+- `hreflang.return_link_missing`（MEDIUM，google 包）：A 声明 B、B 不回指 A，
+  GSC「缺少返回链接」的来源。
+- `link.external_broken`（MEDIUM）：外链引用失效。**默认关**，需
+  `--check-external`；限量 50、同目标一次；403/401/429 不算失效。
+- 配套：`canonical_count`、`meta_refresh_url/delay` 采集；
+  `verify_external_links()`；黄金样本 101 条覆盖 52/52 默认规则。
+
+### 文档与工程债
+- 新增 `docs/scoring-calibration.md`：写清权重是初值、可复现的排序偏差
+  （被 20 页引用的死链排在 36 页缺 canonical 之后）、以及校准需要的数据与方法；
+  明确「未校准前不得拿健康分做效果承诺」。
+- 清理死字段 `LinkRef.target_status`（声明已久、全库零读写）。
+- 更新 `DEPLOY.md` / `PLAN.md` / `商业模式方案.md` 的过期数字；PLAN §10 增加
+  「2026-12-04 清偿记录」，标明哪些历史条目已修、哪些仍未处理。
+- `CONTRIBUTING.md` 的提交前检查补上 ruff 与 mypy，并写明「三道具名门槛
+  必须本地跑齐」——上一轮就是因为漏跑 mypy 把 CI 推红了。
+- 接线层补用例：归属验证（生成 token / 查不到时 unknown）、密钥吊销
+  （标记而非删除、幂等）；`api/routes.py` 覆盖 37% → 47%。
+
 ### 文档（产品手册重写：删掉与代码不符的另一套「产品」）
 - `SEO-Claw-产品手册.md` 此前是一份**看起来权威的错资料**：品牌写「SEO Agent」、
   规则写 11 条（实际 50）、表写 9 张（实际 13）、导出写 PDF/Excel（实际只有

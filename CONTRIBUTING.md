@@ -7,7 +7,7 @@
 
 ```bash
 git clone https://github.com/Geek0ne/SEO-Claw.git
-cd SEOClaw
+cd SEO-Claw
 pip install -e ".[api,dev]"
 pytest backend/tests -q
 ```
@@ -18,10 +18,17 @@ pytest backend/tests -q
 ## 提交前的硬性检查
 
 ```bash
-pytest backend/tests -q          # 全量测试，必须全绿
-python -m seoclaw.cli rules      # 规则注册表能正常列出
-python -m build --wheel          # 包能构建
+python -m ruff check backend scripts   # 与 CI 的 lint 任务同一条命令
+python -m mypy backend/seoclaw         # CI 的 test 任务里，它排在 pytest 之前
+pytest backend/tests -q                # 全量测试，必须全绿
+python -m seoclaw.cli rules            # 规则注册表能正常列出
+python -m build --wheel                # 包能构建
 ```
+
+⚠️ **三道具名门槛（ruff / mypy / pytest）必须本地跑齐再提交。**
+这不是洁癖：曾经出现过「本机只跑 ruff + pytest，漏了 mypy，CI 在提交后
+才红」的情况——而 mypy 恰恰是规则代码最容易踩的一道（`dict[str, object]`
+里做 `int()` 就会报 overload）。
 
 改动 Web / 鉴权 / 限额相关代码时，还需跑真容器验收：
 
